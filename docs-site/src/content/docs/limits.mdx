@@ -10,7 +10,6 @@ description: What Agent Debugger does not do yet, and what is planned.
 - One project per account; no teams or sharing yet.
 - Redaction matches field names, not content.
 - The SDK does not fill the token and cost fields, so the app shows no token or cost totals. Token usage can be recorded inside a model span's output payload.
-- `instrument` does not detect async methods hidden behind a sync wrapper (for example `AsyncOpenAI`); wrap your own `async def` with `wrap_callable`.
 - Single-node deployment, no replication.
 - A hosted instance without Kafka and ClickHouse can sign you up and issue keys, but cannot store traces; the Dashboard and Tracing then show “unavailable”. Self-host the full stack to store traces.
 

@@ -30,7 +30,7 @@ tools = tracing.instrument(
 )
 ```
 
-Only the named methods on that one instance are wrapped. Sync and `async` methods both work, if the method is a real `async def`. Some client libraries hide an async method behind a sync wrapper (the `openai` package's `AsyncOpenAI` does); the span then closes before the call finishes. Wrap your own `async def` with `wrap_callable` instead. Each call becomes one span of the given type: `run`, `agent`, `model`, `retrieval`, `tool`, `api`, `state` or `custom`.
+Only the named methods on that one instance are wrapped. Sync and `async` methods both work, including async methods behind a sync wrapper (the `openai` package's `AsyncOpenAI`): the span lasts until the call is awaited. Each call becomes one span of the given type: `run`, `agent`, `model`, `retrieval`, `tool`, `api`, `state` or `custom`.
 
 ## wrap_callable: wrap a plain function
 

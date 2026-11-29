@@ -158,20 +158,7 @@ By default no prompt or answer is stored. The `payloads` pair decides what is: `
 Token counts are stored only as part of the output payload (`usage` above). The SDK does not fill the separate token and cost fields, so the app shows no token or cost totals yet.
 </Aside>
 
-<Aside type="caution" title="Async clients">
-Do not `instrument` an `AsyncOpenAI` client. Its `create` method is not detected as `async`, so the span would close before the request finishes and record about 0 ms. Wrap your own `async def` instead, as below.
-</Aside>
-
-```python title="Async model calls"
-client = AsyncOpenAI()
-
-async def call_model(messages):
-    return await client.chat.completions.create(model=MODEL, messages=messages)
-
-call_model = tracing.wrap_callable(call_model, "model", "call_model",
-                                   payloads=(lambda messages: {"messages": messages}, model_output))
-reply = await call_model([...])
-```
+With `AsyncOpenAI` the same `instrument` call works; `await client.chat.completions.create(...)` is then timed until the response arrives.
 
 ### Tools and retries
 

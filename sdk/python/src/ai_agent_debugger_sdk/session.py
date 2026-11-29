@@ -166,7 +166,9 @@ class TraceSession:
                 return f"{name} · {kwargs['step_id']} · attempt {kwargs.get('attempt', 1)}"
             return name
 
-        if inspect.iscoroutinefunction(function):
+        # unwrap: an async def behind a functools.wraps sync wrapper (the openai
+        # package's AsyncOpenAI methods) must be traced as async too.
+        if inspect.iscoroutinefunction(function) or inspect.iscoroutinefunction(inspect.unwrap(function)):
             @wraps(function)
             async def asynchronous(*args, **kwargs):
                 with self.operation(kind, label(args, kwargs), attributes(kwargs)) as span:
@@ -180,13 +182,38 @@ class TraceSession:
 
         @wraps(function)
         def synchronous(*args, **kwargs):
-            with self.operation(kind, label(args, kwargs), attributes(kwargs)) as span:
+            operation = self.operation(kind, label(args, kwargs), attributes(kwargs))
+            span = operation.__enter__()
+            try:
                 begin(span, kwargs)
                 self._capture_payload(span, "set_input", input_of, args, kwargs)
                 result = function(*args, **kwargs)
+            except BaseException:
+                if not operation.__exit__(*sys.exc_info()):
+                    raise
+                return None
+            if inspect.isawaitable(result):
+                # A sync callable that returns a coroutine without saying so: keep
+                # the span open until the caller awaits the result.
+                async def awaited():
+                    try:
+                        value = await result
+                    except BaseException:
+                        if not operation.__exit__(*sys.exc_info()):
+                            raise
+                        return None
+                    done(operation, span, value)
+                    return value
+                return awaited()
+            done(operation, span, result)
+            return result
+
+        def done(operation, span, result):
+            try:
                 finish(span, result)
                 self._capture_payload(span, "set_output", output_of, (result,), {})
-                return result
+            finally:
+                operation.__exit__(None, None, None)
         return synchronous
 
     def instrument(self, instance, operations, payloads=None):
