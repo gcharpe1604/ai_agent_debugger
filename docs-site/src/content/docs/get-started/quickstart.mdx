@@ -11,7 +11,7 @@ From a new account to your first trace. You need Python 3.10 or newer.
 
 1. **Create an account**
 
-   Open the app at your server's address (`https://<your-host>/`) and sign up with your name, email and a password. You are signed in and shown your API key, `adbg_sk_…`.
+   Open the app and sign up: the hosted instance is [ai-agent-debugger.duckdns.org](https://ai-agent-debugger.duckdns.org/); if you run your own server, use its address (`https://<your-host>/`). Sign up with your name, email and a password. You are signed in and shown your API key, `adbg_sk_…`.
 
    <Aside type="caution">
    The key is shown **once**. Only a hash of it is stored, so it cannot be shown again. If you lose it, go to **Settings → API key → Rotate**; the old key stops working immediately.
@@ -28,9 +28,11 @@ From a new account to your first trace. You need Python 3.10 or newer.
 3. **Point it at your server**
 
    ```ini title=".env"
-   AGENT_DEBUGGER_ENDPOINT=https://<your-host>/api/v1/traces
+   AGENT_DEBUGGER_ENDPOINT=https://ai-agent-debugger.duckdns.org/api/v1/traces
    AGENT_DEBUGGER_API_KEY=adbg_sk_...
    ```
+
+   That is the hosted instance. On your own server, use `https://<your-host>/api/v1/traces`.
 
    The endpoint must end in `/api/v1/traces` and use `https` (plain `http` is allowed only for `localhost`/`127.0.0.1`). Keep `.env` out of version control.
 

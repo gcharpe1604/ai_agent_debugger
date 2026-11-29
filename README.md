@@ -17,7 +17,7 @@ The goal is to help developers understand how an AI agent reached a particular r
 | Kafka ingestion, ClickHouse storage, backend trace reconstruction | Planned, no code |
 | API-key authentication, PostgreSQL project and analysis data | Planned. `compose.yaml` runs a PostgreSQL container, but nothing stores data in it yet |
 | AI investigator with evidence grounding | Planned, no code |
-| Deployment | Not started |
+| Deployment | Production on one Vultr VM with Docker Compose and Caddy: https://ai-agent-debugger.duckdns.org ([`docs/deployment.md`](./docs/deployment.md)). The Vercel setup in the repo is not used |
 
 Details and next steps: [`docs/handoff.md`](./docs/handoff.md).
 

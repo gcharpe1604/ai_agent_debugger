@@ -17,10 +17,11 @@ export const DOCS = {
   limits: docsUrl('limits/'),
 }
 
-// The ingest endpoint of the site the reader is on (Vercel, a VM or localhost),
-// so copied snippets point at a real server.
+// The ingest endpoint of the site the reader is on (production, a self-hosted VM or
+// localhost), so copied snippets point at a real server. Production is the fallback
+// when there is no page origin (tests, prerendering).
 export function ingestEndpoint() {
-  const origin = typeof window !== 'undefined' && /^https?:/.test(window.location.origin) ? window.location.origin : 'https://<your-host>'
+  const origin = typeof window !== 'undefined' && /^https?:/.test(window.location.origin) ? window.location.origin : 'https://ai-agent-debugger.duckdns.org'
   return `${origin}/api/v1/traces`
 }
 

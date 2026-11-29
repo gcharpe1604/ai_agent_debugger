@@ -133,6 +133,10 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      # Build-time only. Compose reads it from the --env-file given on the command line
+      # (docs/deployment.md), not from env_file below, which is for running containers.
+      args:
+        VITE_SITE_URL: ${VITE_SITE_URL:-}
     image: agent-debugger-web:local
     <<: *env
     restart: unless-stopped

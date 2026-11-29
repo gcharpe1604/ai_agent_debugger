@@ -6,6 +6,9 @@ WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
+# Absolute origin for the Open Graph image URL (vite.config.js); empty = root-relative.
+ARG VITE_SITE_URL=
+ENV VITE_SITE_URL=$VITE_SITE_URL
 RUN npm run build
 
 # Docs (Astro Starlight). Its theme imports frontend/src/styles/tokens.css and

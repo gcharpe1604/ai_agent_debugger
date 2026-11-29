@@ -8,6 +8,8 @@ import { tokenThemes } from './src/code-themes.mjs'
 
 
 export default defineConfig({
+  // Production (the Vultr VM). Gives the sitemap and canonical URLs absolute addresses.
+  site: 'https://ai-agent-debugger.duckdns.org',
   base: '/docs',
   outDir: './dist/docs',
   trailingSlash: 'ignore',

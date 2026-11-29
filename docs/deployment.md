@@ -2,6 +2,8 @@
 
 `compose.prod.yaml` runs the whole durable stack on one Ubuntu VM: Caddy (HTTPS + UI) → API → Kafka → trace writer → ClickHouse, with PostgreSQL for accounts. Single broker, single node, no replication: a disk loss loses data.
 
+Production runs this way on a Vultr VM: https://ai-agent-debugger.duckdns.org.
+
 ## VM
 
 - Ubuntu 24.04, **4 GB RAM** (2 GB swap added by the setup script), 2 vCPU, 30 GB disk.
@@ -24,12 +26,13 @@ nano .env.prod
 In `.env.prod`:
 
 - `SITE_ADDRESS`: your domain, e.g. `debugger.example.com` (no `https://`).
+- `VITE_SITE_URL`: the same domain with `https://`, e.g. `https://debugger.example.com`. It is a build argument of the web image, so link previews (Open Graph) get an absolute `og:image` URL. Compose reads it only with `--env-file .env.prod`, which is why the commands below pass it; without it the image URL is root-relative and some previews show no image.
 - Replace every `CHANGE_ME`. `POSTGRES_PASSWORD` must equal the password inside `DATABASE_URL`. Generate values with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
 - `ALLOW_SIGNUP=false` once your accounts exist (`scripts/create_user.py` still works).
 - Leave the Kafka and ClickHouse host names (`kafka:29092`, `clickhouse`) as they are.
 
 ```bash
-docker compose -f compose.prod.yaml up -d --build
+docker compose --env-file .env.prod -f compose.prod.yaml up -d --build
 docker compose -f compose.prod.yaml ps        # all healthy, kafka-init "Exited (0)"
 ```
 
@@ -48,7 +51,7 @@ AGENT_DEBUGGER_API_KEY=<your key>
 
 ```bash
 git pull
-docker compose -f compose.prod.yaml up -d --build
+docker compose --env-file .env.prod -f compose.prod.yaml up -d --build
 ```
 
 The API runs `alembic upgrade head` each time it starts. Data stays in the named volumes.
@@ -72,7 +75,9 @@ Volumes: `agent-debugger_postgres_data` (users, keys), `agent-debugger_clickhous
 docker compose -f compose.prod.yaml exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
 ```
 
-## Vercel (web UI and docs)
+## Vercel (web UI and docs; not used)
+
+Production is the VM above, at https://ai-agent-debugger.duckdns.org (user, 2026-11-29). The Vercel setup below is kept in the repo but is not the host and is not checked on each change.
 
 The web UI and the docs are one Vercel project, rooted at `frontend/`. The API is not on Vercel: `frontend/vercel.json` rewrites `/api/*` to `https://agentdbg-api.onrender.com/api/*`.
 
