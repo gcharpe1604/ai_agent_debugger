@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import Tooltip from '../../components/ui/Tooltip.jsx'
 import { formatTimestamp } from '../../app/format.js'
 import { useElementSize } from '../trace/useElementSize.js'
+import { niceTicks } from './chartTicks.js'
 
 const HEIGHT = 200, LEFT = 36, BOTTOM = 24, TOP = 8
 const label = (bucket, withTime) => formatTimestamp(bucket.start, withTime ? { withSeconds: false } : { time: false })
@@ -14,10 +15,10 @@ export default function TracesChart({ buckets }) {
   if (!buckets.some(bucket => bucket.total)) return <div ref={box} className="chart-empty"><p>No traces in this time range.</p></div>
   const hourly = buckets[0].unit === 'hour'
   const max = Math.max(1, ...buckets.map(bucket => bucket.total))
-  const ticks = max <= 4 ? Array.from({ length: max + 1 }, (_, i) => i) : [0, Math.round(max / 2), max]
+  const ticks = niceTicks(max), axisTop = ticks.at(-1)
   const inner = Math.max(1, width - LEFT - 8), plot = HEIGHT - TOP - BOTTOM
   const slot = inner / buckets.length, bar = Math.max(2, Math.min(40, slot * 0.7))
-  const y = value => TOP + plot - (value / max) * plot
+  const y = value => TOP + plot - (value / axisTop) * plot
   const every = Math.max(1, Math.ceil(buckets.length / Math.max(2, Math.floor(inner / (hourly ? 96 : 56)))))
   return <div ref={box} className="traces-chart">
     <svg width="100%" height={HEIGHT} viewBox={`0 0 ${Math.max(width, 1)} ${HEIGHT}`} role="img" aria-label={`Traces over time: ${buckets.reduce((sum, bucket) => sum + bucket.total, 0)} traces in ${buckets.length} ${hourly ? 'hours' : 'days'}`}>

@@ -39,7 +39,7 @@ function Row({ id, label, children, className = '' }) {
 
 const STEPS = [
   ['Create an account', 'Copy your API key when it appears. It is shown once.'],
-  ['Install and configure', 'Install the SDK, then export AGENT_DEBUGGER_ENDPOINT and AGENT_DEBUGGER_API_KEY.'],
+  ['Install and configure', <>Install the SDK, then put AGENT_DEBUGGER_ENDPOINT and AGENT_DEBUGGER_API_KEY in a .env file or your shell (<a href={DOCS.quickstart}>Quickstart</a>).</>],
   ['Wrap your agent', 'Open a TraceSession and name the methods to trace. Nothing is patched globally.'],
 ]
 

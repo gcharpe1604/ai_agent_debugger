@@ -1,6 +1,6 @@
 // Agent Debugger docs: an Astro Starlight site served at /docs/.
 // The build goes to dist/docs/, so dist/ can be served as a site root:
-// Caddy copies dist/docs to /srv/docs, and a Vercel project serves dist/.
+// the web image copies dist/docs to /srv/docs and Caddy serves it.
 import { defineConfig, passthroughImageService } from 'astro/config'
 import starlight from '@astrojs/starlight'
 import starlightLinksValidator from 'starlight-links-validator'

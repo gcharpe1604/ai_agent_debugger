@@ -18,13 +18,6 @@ npm.cmd run build    # dist/docs/; fails on a broken internal link (starlight-li
 
 ## Build output and serving
 
-`base` is `/docs` and `outDir` is `dist/docs`, so `dist/` can be served as a site root:
-
-- **VM (Caddy):** `frontend/Dockerfile` builds this site in its `docs` stage and copies
-  `dist/docs` to `/srv/docs`; `deploy/Caddyfile` serves `/docs/*` before the SPA fallback.
-- **Vercel:** one project, the frontend's (root `frontend/`). Its build command,
-  `node ../scripts/build-vercel.mjs`, builds the app, then this site, and copies
-  `dist/docs` into `frontend/dist/docs` (and the docs 404 page to `frontend/dist/404.html`).
-  `frontend/vercel.json` redirects `/docs` to `/docs/` and keeps its SPA fallback off
-  `/docs`, so a missing docs page gets the docs 404. The project needs "Include files
-  outside the root directory" on, because the build reads `../docs-site` and `../scripts`.
+`base` is `/docs` and `outDir` is `dist/docs`, so `dist/` can be served as a site root. In production
+(the VM), `frontend/Dockerfile` builds this site in its `docs` stage and copies
+`dist/docs` to `/srv/docs`; `deploy/Caddyfile` serves `/docs/*` before the SPA fallback.

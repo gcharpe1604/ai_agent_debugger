@@ -6,24 +6,29 @@ The goal is to help developers understand how an AI agent reached a particular r
 
 ## Project status
 
-**In development.** Only a local, in-memory slice works today. The durable pipeline, authentication and the investigator are not built yet.
+**Working end to end and deployed.** An agent instrumented with the SDK sends traces over HTTPS with an API key; they go through Kafka into ClickHouse and are read back in the web UI. Production runs on one Vultr VM: https://ai-agent-debugger.duckdns.org.
 
 | Area | Status |
 |---|---|
-| Python SDK on OpenTelemetry (batched export of ended spans) | Implemented. Exports to a loopback endpoint only |
-| FastAPI ingestion and read API | Local profile only (`/api/v1/local/*`), stored in process memory and lost on restart |
-| React UI (run list, execution tree, timeline, span inspector) | Implemented. Reads the local API on refresh |
-| Prompt/response capture | Not exported yet. Traces are metadata only |
-| Kafka ingestion, ClickHouse storage, backend trace reconstruction | Planned, no code |
-| API-key authentication, PostgreSQL project and analysis data | Planned. `compose.yaml` runs a PostgreSQL container, but nothing stores data in it yet |
-| AI investigator with evidence grounding | Planned, no code |
-| Deployment | Production on one Vultr VM with Docker Compose and Caddy: https://ai-agent-debugger.duckdns.org ([`docs/deployment.md`](./docs/deployment.md)). The Vercel setup in the repo is not used |
+| Python SDK on OpenTelemetry | Implemented. Batched export of ended spans to `POST /api/v1/traces` with a bearer API key; input and output payloads are redacted and size-limited |
+| Ingest API → Kafka → trace writer → ClickHouse | Implemented. The API answers 202 only after Kafka acknowledges every span; the trace writer inserts batches into ClickHouse and commits offsets after the insert; invalid messages go to a dead-letter topic |
+| Read API | Implemented. Run list, run tree rebuilt from parent IDs (missing parents, multiple roots, cycles and conflicting versions are flagged), span detail with payloads |
+| Accounts | Implemented. PostgreSQL `users` table (Alembic) with argon2id password hashes and SHA-256 API key hashes; signed-cookie sessions for the UI; one project per user |
+| React UI | Implemented. Landing page, sign-up and sign-in, Dashboard, Tracing list, trace view (tree, timeline, span inspector), Settings with API key rotation |
+| Docs site | Implemented. Astro Starlight, served at [`/docs/`](https://ai-agent-debugger.duckdns.org/docs/) |
+| Deployment | Docker Compose (`compose.prod.yaml`) with Caddy for HTTPS on one Vultr VM. See [`docs/deployment.md`](./docs/deployment.md) |
+| AI investigator | No investigator API or UI on `main`. Its development is on the `feat/investigator` branch, outside the OJT scope |
 
 Details and next steps: [`docs/handoff.md`](./docs/handoff.md).
 
-## Run the current integration
+## Run it locally
 
-[Start FastAPI/React and execute the four live agents with uv](docs/local-development.md). Real provider calls emit SDK spans; local memory storage is explicitly temporary. `refund-agent` is excluded.
+[`docs/local-development.md`](docs/local-development.md) has both local setups:
+
+- **Durable stack:** `docker compose up -d` starts Kafka, ClickHouse and PostgreSQL (`compose.yaml`); then run the API, the trace writer and the frontend, register in the UI, and point an agent at `http://127.0.0.1:8008/api/v1/traces` with your API key.
+- **Local profile:** an in-memory, loopback-only backend (`AGENT_DEBUGGER_LOCAL_MODE=1`, `?source=local` in the UI) for quick checks without Docker. Data is lost on restart.
+
+The four agents in `examples/` (tool task, RAG, research planning, LangGraph workflow) run against either. `examples/refund-agent` is legacy and excluded.
 
 ## Target architecture
 

@@ -56,3 +56,5 @@ build/
 /frontend/verification/
 /docs/claude
 /ojt_logbook
+# Claude Code local state (worktrees, settings)
+/.claude/

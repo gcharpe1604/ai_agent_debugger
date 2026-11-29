@@ -274,3 +274,4 @@
 }
 
 /* 9 · Footer: styles/chrome.css (.adbg-footer), shared with the docs site. */
+.lp-steps p a { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
