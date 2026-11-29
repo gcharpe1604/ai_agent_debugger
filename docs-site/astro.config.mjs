@@ -42,8 +42,8 @@ export default defineConfig({
         // Mono kicker (sidebar section, or "Docs") above each page title.
         PageTitle: './src/components/PageTitle.astro',
       },
-      // Code blocks as the landing page's code card: token colours, mono 13/22 code,
-      // a sans tab row for titles (no terminal window chrome), no shadow.
+      // Code blocks: one framed card. A full-width title bar (sans 13, hairline
+      // below, no tab shape) over the code (mono 13/22, token colours), no shadow.
       expressiveCode: {
         themes: tokenThemes(),
         minSyntaxHighlightingColorContrast: 0,
@@ -52,33 +52,34 @@ export default defineConfig({
         styleOverrides: {
           borderRadius: '8px',
           borderWidth: '1px',
-          borderColor: 'var(--adbg-border-strong)',
+          borderColor: 'var(--color-border)',
           codeBackground: 'var(--adbg-surface-alt)',
           codeFontFamily: 'var(--font-mono)',
           codeFontSize: '13px',
           codeLineHeight: '22px',
-          codePaddingBlock: '16px',
+          codePaddingBlock: '14px',
           codePaddingInline: '16px',
           uiFontFamily: 'var(--font-sans)',
           uiFontSize: '13px',
-          // 13 px × 1.65 line height + 2 × 9 px ≈ a 40 px tab, as on the landing page.
-          uiPaddingBlock: '9px',
+          // 13 px × 1.65 line height + 2 × 7 px ≈ a 36 px title bar.
+          uiPaddingBlock: '7px',
           uiPaddingInline: '16px',
           frames: {
             frameBoxShadowCssValue: 'none',
-            editorTabBarBackground: 'var(--color-bg)',
-            editorTabBarBorderColor: 'var(--adbg-border-strong)',
+            editorTabBarBackground: 'var(--adbg-code-header)',
+            editorTabBarBorderColor: 'var(--color-border)',
             editorTabBarBorderBottomColor: 'var(--color-border)',
             editorTabBorderRadius: '0px',
-            editorActiveTabBackground: 'var(--adbg-surface-alt)',
-            editorActiveTabForeground: 'var(--color-text)',
-            editorActiveTabBorderColor: 'var(--color-border)',
+            editorActiveTabBackground: 'transparent',
+            editorActiveTabForeground: 'var(--color-text-secondary)',
+            editorActiveTabBorderColor: 'transparent',
             editorActiveTabIndicatorTopColor: 'transparent',
             editorActiveTabIndicatorBottomColor: 'transparent',
             editorActiveTabIndicatorHeight: '0px',
             inlineButtonBackground: 'var(--color-bg)',
             inlineButtonForeground: 'var(--color-text-secondary)',
-            inlineButtonBorder: 'var(--adbg-border-strong)',
+            inlineButtonBorder: 'var(--color-border)',
+            inlineButtonBorderOpacity: '1',
             tooltipSuccessBackground: 'var(--color-success)',
             tooltipSuccessForeground: 'var(--color-bg)',
           },

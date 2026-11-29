@@ -281,10 +281,52 @@ h1#_top { color: var(--color-text); letter-spacing: -0.02em; line-height: 46px; 
   font-size: 0.85em;
 }
 
-/* Tables: hairline rows, a shaded head. */
-.sl-markdown-content table { font-size: 14px; }
-.sl-markdown-content :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--color-border); }
-.sl-markdown-content th { border-bottom-color: var(--adbg-border-strong); background: var(--adbg-surface-alt); color: var(--color-muted); }
+/* Tables: a framed, rounded table across the content width. A shaded header
+   row, hairline row rules, the first column in the text colour (it is the key:
+   a status code, a variable, a field). Below 768 px the table scrolls inside its
+   frame instead of squeezing the columns. */
+.sl-markdown-content table:not(:where(.not-content *)) {
+  display: table;
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 22px;
+}
+.sl-markdown-content :is(th, td):not(:where(.not-content *)),
+.sl-markdown-content :is(th:first-child, td:first-child):not(:where(.not-content *)),
+.sl-markdown-content :is(th:last-child, td:last-child):not(:where(.not-content *)) {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+.sl-markdown-content tbody tr:last-child > td:not(:where(.not-content *)) { border-bottom: 0; }
+.sl-markdown-content th:not(:where(.not-content *)) {
+  background: var(--adbg-code-header);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+.sl-markdown-content td:not(:where(.not-content *)) { color: var(--color-text-secondary); }
+.sl-markdown-content td:first-child:not(:where(.not-content *)) { color: var(--color-text); font-weight: 500; white-space: nowrap; }
+.sl-markdown-content tbody tr:hover > td:not(:where(.not-content *)) { background: color-mix(in srgb, var(--adbg-code-header) 50%, transparent); }
+.sl-markdown-content td code { font-size: 12px; overflow-wrap: anywhere; }
+.sl-markdown-content td:first-child code { white-space: nowrap; overflow-wrap: normal; }
+@media (max-width: 767px) {
+  .sl-markdown-content table:not(:where(.not-content *)) { display: block; overflow-x: auto; }
+  .sl-markdown-content td:first-child:not(:where(.not-content *)) { white-space: normal; }
+}
+
+/* Code blocks (Expressive Code, styled in astro.config.mjs): the title is plain
+   text in the bar, not a tab; the copy button is a quiet 28 px square. */
+:root { --adbg-code-header: color-mix(in srgb, var(--color-subtle) 70%, var(--color-bg)); }
+:root[data-theme='dark'] { --adbg-code-header: color-mix(in srgb, var(--color-subtle) 80%, var(--color-bg)); }
+.expressive-code .frame.has-title .header .title { font-weight: 500; }
+.expressive-code .frame.has-title .header .title::after { display: none; }
+.expressive-code .copy button { width: 28px; height: 28px; border-radius: 6px; }
+.sl-markdown-content .expressive-code { margin-block: 1.25rem; }
 
 /* Asides: a framed note. */
 .starlight-aside {
