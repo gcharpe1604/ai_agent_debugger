@@ -28,7 +28,7 @@ export default function Architecture() {
       <span className="lp-api-group" aria-hidden="true"><span>one FastAPI app</span></span>
 
       <div className="lp-lane" data-lane="write">
-        <p className="lp-lane-name">write</p>
+        <p className="lp-lane-name">Write path</p>
         <ol aria-label="Write path">
           <Node col={2} name="Agent + SDK" detail="TraceSession"/>
           <Connector col={3} edge="in" label="HTTPS · Bearer API key"/>
@@ -43,7 +43,7 @@ export default function Architecture() {
       </div>
 
       <div className="lp-lane" data-lane="read">
-        <p className="lp-lane-name">read</p>
+        <p className="lp-lane-name">Read path</p>
         <ol aria-label="Read path">
           <Node col={2} name="Web UI" detail="React"/>
           <Connector col={3} edge="in" label="session cookie"/>
@@ -54,7 +54,7 @@ export default function Architecture() {
       </div>
 
       <div className="lp-lane" data-lane="side">
-        <p className="lp-lane-name">side</p>
+        <p className="lp-lane-name">Accounts</p>
         <ol aria-label="Accounts">
           <Node col={4} name="Ingest API + Read API" detail="the same app as above" className="lp-node-ref lp-stack-only"/>
           <Connector col={4} label="user lookup: key hash, session user_id"/>

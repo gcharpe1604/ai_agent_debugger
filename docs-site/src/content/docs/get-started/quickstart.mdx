@@ -11,7 +11,7 @@ From a new account to your first trace. You need Python 3.10 or newer.
 
 1. **Create an account**
 
-   Sign up in the app with your name, email and a password. You are signed in and shown your API key, `adbg_sk_…`.
+   Open the app at your server's address (`https://<your-host>/`) and sign up with your name, email and a password. You are signed in and shown your API key, `adbg_sk_…`.
 
    <Aside type="caution">
    The key is shown **once**. Only a hash of it is stored, so it cannot be shown again. If you lose it, go to **Settings → API key → Rotate**; the old key stops working immediately.
@@ -23,7 +23,7 @@ From a new account to your first trace. You need Python 3.10 or newer.
    pip install "git+https://github.com/gcharpe1604/ai_agent_debugger.git#subdirectory=sdk/python"
    ```
 
-   The example below also uses `python-dotenv` to read a `.env` file: `pip install python-dotenv`. Plain environment variables work just as well.
+   The SDK is not on PyPI yet; this installs it from the repository. The example below also uses `python-dotenv` to read a `.env` file: `pip install python-dotenv`. Plain environment variables work just as well.
 
 3. **Point it at your server**
 
@@ -67,6 +67,8 @@ From a new account to your first trace. You need Python 3.10 or newer.
    ```
 
    Open **Tracing** in the app and select the run.
+
+   Next, [Instrument an LLM agent](/docs/get-started/instrument-an-agent/) traces a real agent: model calls, tools, a retry and a failure, and how to read each in the app.
 
 </Steps>
 

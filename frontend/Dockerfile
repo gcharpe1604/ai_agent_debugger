@@ -8,13 +8,13 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-# Docs (Astro Starlight). Its theme imports frontend/src/styles/tokens.css, so the
-# stage keeps the repo layout: /repo/docs-site next to /repo/frontend.
+# Docs (Astro Starlight). Its theme imports frontend/src/styles/tokens.css and
+# chrome.css, so the stage keeps the repo layout: /repo/docs-site next to /repo/frontend.
 FROM node:22-alpine AS docs
 WORKDIR /repo/docs-site
 COPY docs-site/package.json docs-site/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY frontend/src/styles/tokens.css /repo/frontend/src/styles/tokens.css
+COPY frontend/src/styles/tokens.css frontend/src/styles/chrome.css /repo/frontend/src/styles/
 COPY docs-site/ ./
 RUN npm run build
 

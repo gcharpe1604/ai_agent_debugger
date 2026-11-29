@@ -20,7 +20,6 @@ export default defineConfig({
     starlight({
       title: 'Agent Debugger',
       favicon: '/favicon.svg',
-      social: [{ icon: 'github', label: 'GitHub', href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/docs-site/` },
       pagefind: true,
       // Fails the build on a broken internal link or heading anchor.
@@ -31,16 +30,20 @@ export default defineConfig({
         '@fontsource/jetbrains-mono/400.css',
         './src/styles/theme.css',
       ],
+      // The landing page's chrome (docs/frontend/landing-spec.md): its header, a
+      // 1280 px frame with hairline column rules and a sticky sidebar, its footer,
+      // and its theme pill on the app's own theme key.
       components: {
-        // Header in the landing page's style (docs/frontend/landing-spec.md):
-        // mono wordmark + Docs / GitHub on the left, "Open app" on the right.
-        SiteTitle: './src/components/SiteTitle.astro',
-        SocialIcons: './src/components/HeaderLinks.astro',
-        // Sidebar section as a mono label above each page title.
+        Header: './src/components/Header.astro',
+        PageFrame: './src/components/PageFrame.astro',
+        MobileMenuFooter: './src/components/MobileMenuFooter.astro',
+        ThemeProvider: './src/components/ThemeProvider.astro',
+        ThemeSelect: './src/components/ThemeSelect.astro',
+        // Mono kicker (sidebar section, or "Docs") above each page title.
         PageTitle: './src/components/PageTitle.astro',
       },
-      // Code blocks as the landing page's code card: token colours, mono 13/22,
-      // a tab row for titles (no terminal window chrome), no shadow.
+      // Code blocks: one framed card. A full-width title bar (sans 13, hairline
+      // below, no tab shape) over the code (mono 13/22, token colours), no shadow.
       expressiveCode: {
         themes: tokenThemes(),
         minSyntaxHighlightingColorContrast: 0,
@@ -49,33 +52,34 @@ export default defineConfig({
         styleOverrides: {
           borderRadius: '8px',
           borderWidth: '1px',
-          borderColor: 'var(--adbg-border-strong)',
+          borderColor: 'var(--color-border)',
           codeBackground: 'var(--adbg-surface-alt)',
           codeFontFamily: 'var(--font-mono)',
           codeFontSize: '13px',
           codeLineHeight: '22px',
-          codePaddingBlock: '16px',
+          codePaddingBlock: '14px',
           codePaddingInline: '16px',
-          uiFontFamily: 'var(--font-mono)',
-          uiFontSize: '12px',
-          // 12 px × 1.65 line height + 2 × 10 px = a 40 px tab, as on the landing page.
-          uiPaddingBlock: '10px',
+          uiFontFamily: 'var(--font-sans)',
+          uiFontSize: '13px',
+          // 13 px × 1.65 line height + 2 × 7 px ≈ a 36 px title bar.
+          uiPaddingBlock: '7px',
           uiPaddingInline: '16px',
           frames: {
             frameBoxShadowCssValue: 'none',
-            editorTabBarBackground: 'var(--color-bg)',
-            editorTabBarBorderColor: 'var(--adbg-border-strong)',
+            editorTabBarBackground: 'var(--adbg-code-header)',
+            editorTabBarBorderColor: 'var(--color-border)',
             editorTabBarBorderBottomColor: 'var(--color-border)',
             editorTabBorderRadius: '0px',
-            editorActiveTabBackground: 'var(--adbg-surface-alt)',
-            editorActiveTabForeground: 'var(--color-text)',
-            editorActiveTabBorderColor: 'var(--color-border)',
+            editorActiveTabBackground: 'transparent',
+            editorActiveTabForeground: 'var(--color-text-secondary)',
+            editorActiveTabBorderColor: 'transparent',
             editorActiveTabIndicatorTopColor: 'transparent',
             editorActiveTabIndicatorBottomColor: 'transparent',
             editorActiveTabIndicatorHeight: '0px',
             inlineButtonBackground: 'var(--color-bg)',
             inlineButtonForeground: 'var(--color-text-secondary)',
-            inlineButtonBorder: 'var(--adbg-border-strong)',
+            inlineButtonBorder: 'var(--color-border)',
+            inlineButtonBorderOpacity: '1',
             tooltipSuccessBackground: 'var(--color-success)',
             tooltipSuccessForeground: 'var(--color-bg)',
           },
@@ -83,7 +87,7 @@ export default defineConfig({
       },
       sidebar: [
         { label: 'Overview', link: '/' },
-        { label: 'Get started', items: ['get-started/quickstart'] },
+        { label: 'Get started', items: ['get-started/quickstart', 'get-started/instrument-an-agent'] },
         {
           label: 'Python SDK',
           items: ['sdk/trace-session', 'sdk/opentelemetry', 'sdk/capture-and-redaction'],

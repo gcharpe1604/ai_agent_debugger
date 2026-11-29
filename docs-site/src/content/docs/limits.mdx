@@ -9,6 +9,7 @@ description: What Agent Debugger does not do yet, and what is planned.
 - Only ended spans are exported: a step that is still running, or lost in a hard crash, is not visible.
 - One project per account; no teams or sharing yet.
 - Redaction matches field names, not content.
+- The SDK does not fill the token and cost fields, so the app shows no token or cost totals. Token usage can be recorded inside a model span's output payload.
 - Single-node deployment, no replication.
 - A hosted instance without Kafka and ClickHouse can sign you up and issue keys, but cannot store traces; the Dashboard and Tracing then show “unavailable”. Self-host the full stack to store traces.
 

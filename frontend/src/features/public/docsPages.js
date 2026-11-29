@@ -6,6 +6,7 @@
 export const DOCS_PAGES = [
   '',
   'get-started/quickstart/',
+  'get-started/instrument-an-agent/',
   'sdk/trace-session/',
   'sdk/opentelemetry/',
   'sdk/capture-and-redaction/',

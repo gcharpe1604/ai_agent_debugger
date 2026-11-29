@@ -3,7 +3,7 @@ title: TraceSession
 description: One run per session; wrap methods with instrument, mark your own code with operation.
 ---
 
-The SDK package is `ai_agent_debugger_sdk`. For most agents you need one class, `TraceSession`, and three of its methods.
+The SDK package is `ai_agent_debugger_sdk`. For most agents you need one class, `TraceSession`, and a few of its methods. [Instrument an LLM agent](/docs/get-started/instrument-an-agent/) uses all of them in one example.
 
 ## TraceSession: one run
 
@@ -30,7 +30,16 @@ tools = tracing.instrument(
 )
 ```
 
-Only the named methods on that one instance are wrapped. Sync and `async` methods both work. Each call becomes one span of the given type: `run`, `agent`, `model`, `retrieval`, `tool`, `api`, `state` or `custom`.
+Only the named methods on that one instance are wrapped. Sync and `async` methods both work, including async methods behind a sync wrapper (the `openai` package's `AsyncOpenAI`): the span lasts until the call is awaited. Each call becomes one span of the given type: `run`, `agent`, `model`, `retrieval`, `tool`, `api`, `state` or `custom`.
+
+## wrap_callable: wrap a plain function
+
+```python title="Python"
+search = tracing.wrap_callable(search, "retrieval", "search",
+                               payloads=(lambda query: {"query": query}, lambda hits: hits))
+```
+
+Returns a traced copy of a function (`def` or `async def`); call the copy instead of the original. It takes the same span types and `payloads` pair as `instrument`, which is built on it.
 
 ## Recording inputs and outputs
 
@@ -52,7 +61,7 @@ If an exception escapes the block, the span is marked `ERROR` with an exception 
 
 ## Retries
 
-Call tool methods with the keyword arguments `step_id=` (a string) and `attempt=` (an int). The span is then named `LocalTools.invoke · charge · attempt 2`, and attempt 2 is linked to attempt 1. If attempt 1 failed and attempt 2 succeeded, the UI shows a recovered retry and the run stays **Completed**. See [Errors and recovered retries](/docs/concepts/errors-and-retries/).
+Call tool methods with the keyword arguments `step_id=` (a string) and `attempt=` (an int). They are passed on to your method, so it must accept them. The span is then named `LocalTools.invoke · charge · attempt 2`, and attempt 2 is linked to attempt 1. If attempt 1 failed and attempt 2 succeeded, the UI shows a recovered retry and the run stays **Completed**. See [Errors and recovered retries](/docs/concepts/errors-and-retries/).
 
 ## Marking the run failed
 
