@@ -1,0 +1,231 @@
+---
+title: Instrument an LLM agent
+description: A complete agent, from model calls and tools to retries and failures, and what each part looks like in the app.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components'
+
+This guide builds a small support agent and traces every step of it. The model reads a question and picks an order, a tool looks the order up (the first attempt times out and is retried), and the model writes the answer. At the end you open the run in the app and read it.
+
+You need the SDK installed and `AGENT_DEBUGGER_ENDPOINT` / `AGENT_DEBUGGER_API_KEY` set, as in the [Quickstart](/docs/get-started/quickstart/). The example uses the `openai` package with any OpenAI-compatible endpoint:
+
+```sh title="Terminal"
+pip install openai python-dotenv
+```
+
+```ini title=".env"
+AGENT_DEBUGGER_ENDPOINT=https://<your-host>/api/v1/traces
+AGENT_DEBUGGER_API_KEY=adbg_sk_...
+OPENAI_API_KEY=sk-...
+# Optional: another OpenAI-compatible provider, and the model to use.
+# OPENAI_BASE_URL=https://<provider>/v1
+# MODEL=gpt-4o-mini
+```
+
+## The whole agent
+
+```python title="agent.py"
+import json
+import os
+import sys
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+from ai_agent_debugger_sdk import TraceSession
+
+load_dotenv()  # AGENT_DEBUGGER_*, OPENAI_API_KEY, optional OPENAI_BASE_URL and MODEL
+MODEL = os.environ.get("MODEL", "gpt-4o-mini")
+
+
+# ---- Your agent's own code (nothing tracing-specific here) ----
+
+ORDERS = {"A-100": {"status": "shipped", "carrier": "DHL", "eta_days": 2}}
+
+
+class OrderService:
+    def lookup(self, order_id, *, step_id, attempt):
+        if attempt == 1:
+            raise TimeoutError("order service did not answer")  # a flaky dependency
+        if order_id not in ORDERS:
+            raise KeyError(order_id)
+        return ORDERS[order_id]
+
+
+def parse_plan(text):
+    plan = json.loads(text)  # raises if the model did not return JSON
+    return plan["order_id"]
+
+
+@dataclass
+class Result:
+    status: str  # "completed" or "failed"
+    answer: str | None = None
+
+
+# ---- What to record for each call (plain data only) ----
+
+def model_input(**kwargs):
+    return {"model": kwargs["model"], "messages": kwargs["messages"]}
+
+
+def model_output(response):
+    return {
+        "content": response.choices[0].message.content,
+        "usage": response.usage.model_dump() if response.usage else None,
+    }
+
+
+# ---- The run ----
+
+def run(question):
+    with TraceSession("support-agent", model=MODEL, provider=os.environ.get("OPENAI_BASE_URL")) as tracing:
+        client = OpenAI()
+        # 1. Model calls: wrap the client's create method; each call is a `model` span.
+        tracing.instrument(
+            client.chat.completions,
+            {"create": ("model", "chat.completions.create")},
+            payloads={"create": (model_input, model_output)},
+        )
+        # 2. Tools: wrap methods on your own object; each call is a `tool` span.
+        orders = tracing.instrument(
+            OrderService(),
+            {"lookup": ("tool", "OrderService.lookup")},
+            payloads={"lookup": (lambda order_id, **_: {"order_id": order_id}, lambda order: order)},
+        )
+        # 3. Plain functions: wrap_callable returns a traced copy.
+        plan_of = tracing.wrap_callable(
+            parse_plan, "custom", "parse_plan",
+            payloads=(lambda text: {"text": text}, lambda order_id: {"order_id": order_id}),
+        )
+
+        # 4. Your agent loop: one `agent` span around it.
+        with tracing.operation("agent", "SupportAgent.run"):
+            reply = client.chat.completions.create(model=MODEL, messages=[
+                {"role": "system", "content": 'Find the order ID. Answer only JSON: {"order_id": "..."}'},
+                {"role": "user", "content": question},
+            ])
+            order_id = plan_of(reply.choices[0].message.content)
+
+            order = None
+            for attempt in (1, 2):  # same step_id + attempt numbers = one retry group
+                try:
+                    order = orders.lookup(order_id, step_id="lookup", attempt=attempt)
+                    break
+                except TimeoutError:
+                    if attempt == 2:
+                        raise
+
+            reply = client.chat.completions.create(model=MODEL, messages=[
+                {"role": "system", "content": "Answer the customer in one sentence."},
+                {"role": "user", "content": f"{question}\nOrder: {json.dumps(order)}"},
+            ])
+            answer = reply.choices[0].message.content
+
+        tracing.record_result(Result("completed", answer))
+        return answer
+
+
+if __name__ == "__main__":
+    print(run(" ".join(sys.argv[1:]) or "Where is my order A-100?"))
+```
+
+Run it:
+
+```sh title="Terminal"
+python agent.py "Where is my order A-100?"
+```
+
+```text title="Output"
+Trace 5be3b13e...: exported (7 acknowledged spans)
+Your order A-100 has shipped with DHL and should arrive in 2 days.
+```
+
+## What each part does
+
+### The run: `TraceSession`
+
+Everything inside `with TraceSession(...)` is one run, which the app shows as one trace. `model` and `provider` are stored on the run. When the block ends, the SDK sends the remaining spans and prints the `Trace … exported` line. If `AGENT_DEBUGGER_ENDPOINT` is not set, the session does nothing and your agent runs as before.
+
+### Model calls: `instrument` on the client
+
+`instrument(obj, {method: (type, name)})` replaces the named method on that one object with a traced copy, so every `client.chat.completions.create(...)` call becomes a `model` span. Nothing else in the `openai` package is changed.
+
+By default no prompt or answer is stored. The `payloads` pair decides what is: `model_input` receives the call's arguments and `model_output` receives the response. Both must return plain data (dict, list, str, int, float, bool, None), so the response object is turned into a dict here. Secret-looking field names are redacted and large values are cut to fit; see [Capture and redaction](/docs/sdk/capture-and-redaction/).
+
+<Aside type="note">
+Token counts are stored only as part of the output payload (`usage` above). The SDK does not fill the separate token and cost fields, so the app shows no token or cost totals yet.
+</Aside>
+
+<Aside type="caution" title="Async clients">
+Do not `instrument` an `AsyncOpenAI` client. Its `create` method is not detected as `async`, so the span would close before the request finishes and record about 0 ms. Wrap your own `async def` instead, as below.
+</Aside>
+
+```python title="Async model calls"
+client = AsyncOpenAI()
+
+async def call_model(messages):
+    return await client.chat.completions.create(model=MODEL, messages=messages)
+
+call_model = tracing.wrap_callable(call_model, "model", "call_model",
+                                   payloads=(lambda messages: {"messages": messages}, model_output))
+reply = await call_model([...])
+```
+
+### Tools and retries
+
+`OrderService.lookup` is your own method, wrapped the same way as a `tool` span. Pass `step_id=` and `attempt=` as keyword arguments, and the SDK names the span `OrderService.lookup · lookup · attempt 2` and links attempt 2 to attempt 1.
+
+<Aside type="caution">
+`step_id` and `attempt` are passed on to your method, so its signature must accept them (`*, step_id, attempt` above).
+</Aside>
+
+Attempt 1 raises `TimeoutError`, so its span is marked as an error with an exception event (the type only, never a stack trace). The loop catches it and attempt 2 succeeds. The app counts this as a **recovered retry**: the run stays **Completed**. See [Errors and recovered retries](/docs/concepts/errors-and-retries/).
+
+### Plain functions: `wrap_callable`
+
+For a function that is not a method, `tracing.wrap_callable(function, type, name, payloads=...)` returns a traced copy. It works for `def` and `async def` functions. Here `parse_plan` becomes a `custom` span, which makes a bad model answer easy to spot.
+
+### Your own steps: `operation`
+
+`with tracing.operation("agent", "SupportAgent.run"):` marks a block of your code as one span, so the model, tool and parse spans nest under it. An exception that escapes the block marks it as an error and is re-raised unchanged; one you catch inside leaves it successful.
+
+### The outcome: `record_result`
+
+`record_result(result)` reads `result.status`. `"failed"` (or a truthy `result.execution_error`) marks the run as failed even when no exception escaped. An exception that escapes the session also fails the run.
+
+## Read the run in the app
+
+<Steps>
+
+1. Open **Tracing**. The run `support-agent` is listed as **Completed**, with 7 spans and 1 error.
+
+2. Open it. The tree shows the run, `SupportAgent.run` under it, and inside that two `chat.completions.create` model spans, `parse_plan`, and two lookup attempts. Attempt 1 is red; attempt 2 is green.
+
+3. Select a model span. **Input** shows the messages you recorded, and **Output** shows the answer and the token usage.
+
+4. Select lookup attempt 1. **Errors** shows `TimeoutError`. Attempt 2 has the same step and the next attempt number, which is how the app knows the step recovered.
+
+</Steps>
+
+<Aside type="note">
+On Windows, several steps can start within one clock tick. They then share a start time, and the tree may list them in a different order than they ran. Nesting is not affected.
+</Aside>
+
+## When it fails
+
+Ask something the model cannot answer with an order ID, and suppose it replies with prose instead of JSON. `parse_plan` raises `JSONDecodeError`, nothing catches it, and the run fails:
+
+- **Tracing** lists the run as **Failed**, and the **Dashboard** lists it under Recent failures.
+- The first error is `parse_plan`, with `JSONDecodeError`. Its **Input** shows the exact text the model returned, which is the cause.
+- `SupportAgent.run` and the run are also marked as errors, because the exception passed through them. Start reading from the first error, not the top.
+
+See [Trace view](/docs/product/trace-view/) for the rest of the screen.
+
+## Next
+
+- [TraceSession](/docs/sdk/trace-session/): every option of the methods used here.
+- [Capture and redaction](/docs/sdk/capture-and-redaction/): size limits and what is never sent.
+- [Using your own OpenTelemetry provider](/docs/sdk/opentelemetry/): if your app already sets one up.
+- The repository's `examples/` folder has four complete agents, including one built on LangGraph.

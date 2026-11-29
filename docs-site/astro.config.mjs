@@ -87,7 +87,7 @@ export default defineConfig({
       },
       sidebar: [
         { label: 'Overview', link: '/' },
-        { label: 'Get started', items: ['get-started/quickstart'] },
+        { label: 'Get started', items: ['get-started/quickstart', 'get-started/instrument-an-agent'] },
         {
           label: 'Python SDK',
           items: ['sdk/trace-session', 'sdk/opentelemetry', 'sdk/capture-and-redaction'],
