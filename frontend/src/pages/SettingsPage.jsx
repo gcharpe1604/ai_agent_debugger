@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import CopyBlock from '../components/CopyBlock.jsx'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/Tabs.jsx'
 import Timestamp from '../components/Timestamp.jsx'
-import ApiKeyReveal, { DURABLE_ENDPOINT } from '../features/access/ApiKeyReveal.jsx'
+import ApiKeyReveal from '../features/access/ApiKeyReveal.jsx'
+import { durableEndpoint } from '../features/access/endpoint.js'
 import { useAccount } from '../features/access/session.js'
 import { expireSession, homeHref } from '../app/routes.jsx'
 import './settings.css'
@@ -11,7 +12,7 @@ import './settings.css'
 const LOCAL_ENDPOINT = 'http://127.0.0.1:8008/api/v1/local/traces'
 // The snippet never contains the key: the full key is shown once only, and a
 // prefix would not work if pasted.
-const DURABLE_SNIPPET = `# A path ending in /api/v1/traces selects the durable exporter.\nAGENT_DEBUGGER_ENDPOINT=${DURABLE_ENDPOINT}\n# The key shown when you registered or last rotated it.\nAGENT_DEBUGGER_API_KEY=<your key>`
+const durableSnippet = () => `# A path ending in /api/v1/traces selects the durable exporter.\nAGENT_DEBUGGER_ENDPOINT=${durableEndpoint()}\n# The key shown when you registered or last rotated it.\nAGENT_DEBUGGER_API_KEY=<your key>`
 
 const hours = seconds => Number.isFinite(seconds) && seconds > 0 ? `${+(seconds / 3600).toFixed(1)} h` : null
 
@@ -56,7 +57,7 @@ function ApiKeyTab({ account }) {
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <p className="settings-note">The SDK sends the key as a bearer token. Only its hash is stored, so a lost key cannot be shown again: rotate it instead.</p>
-    <CopyBlock label=".env for your agent" text={DURABLE_SNIPPET}/>
+    <CopyBlock label=".env for your agent" text={durableSnippet()}/>
   </>
 }
 

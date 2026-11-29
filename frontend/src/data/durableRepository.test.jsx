@@ -360,7 +360,7 @@ describe('durable source in the app', () => {
     render(<App {...createApiAdapters(durableFetcher(), { source: 'durable' })}/>)
     await user.click(await screen.findByRole('link', { name: 'Settings' }))
     await user.click(await screen.findByRole('tab', { name: 'API key' }))
-    expect(screen.getByText(/AGENT_DEBUGGER_ENDPOINT=http:\/\/127\.0\.0\.1:8008\/api\/v1\/traces/)).toBeTruthy()
+    expect(screen.getByText(`AGENT_DEBUGGER_ENDPOINT=${window.location.origin}/api/v1/traces`, { exact: false })).toBeTruthy()
     expect(screen.getByText(/AGENT_DEBUGGER_API_KEY=<your key>/)).toBeTruthy()
     expect(screen.getByText('adbg_sk_AbCd…')).toBeTruthy()
     expect(screen.queryByText(/Temporary memory on the local backend|ClickHouse, written by/)).toBeNull()

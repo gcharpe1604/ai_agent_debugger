@@ -121,7 +121,7 @@ describe('registration', () => {
     expect(await screen.findByRole('heading', { name: 'Your API key' })).toBeTruthy()
     expect(screen.getByRole('note').textContent).toContain('You won’t see this again')
     expect(screen.getByText(KEY_1)).toBeTruthy()
-    expect(screen.getByText(`AGENT_DEBUGGER_ENDPOINT=http://127.0.0.1:8008/api/v1/traces AGENT_DEBUGGER_API_KEY=${KEY_1}`, { normalizer: text => text.replace(/\s+/g, ' ') })).toBeTruthy()
+    expect(screen.getByText(`AGENT_DEBUGGER_ENDPOINT=${window.location.origin}/api/v1/traces AGENT_DEBUGGER_API_KEY=${KEY_1}`, { normalizer: text => text.replace(/\s+/g, ' ') })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Copy API key' })).toBeTruthy()
     const register = fetcher.mock.calls.find(([url]) => url === '/api/v1/auth/register')
     expect(JSON.parse(register[1].body)).toEqual({ name: 'Ada Lovelace', email: ADA.email, password: 'correct horse battery' })
