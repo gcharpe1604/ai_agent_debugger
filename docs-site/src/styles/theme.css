@@ -1,5 +1,5 @@
-/* Docs theme in the landing page's style (docs/frontend/landing-spec.md,
-   Direction C): mono wordmark and labels, hairline rules, framed code cards.
+/* Docs theme in the landing page's style (docs/frontend/landing-spec.md):
+   wordmark header, Inter for all UI text, hairline rules, framed code cards.
    Every colour is a tokens.css variable. tokens.css defines the light palette on
    :root and the dark one on [data-theme="dark"], the same attribute Starlight
    sets on <html>, so one mapping covers both themes. Starlight's grey scale runs
@@ -82,18 +82,18 @@
   }
 }
 
-/* Mono label (as .adbg-label): sidebar groups, table heads, tab and aside titles. */
-.sidebar-content summary .large,
+/* Small labels (table heads, aside titles, "On this page", previous / next):
+   plain Inter, sentence case, no tracking. */
 .right-sidebar-panel h2,
 .sl-markdown-content th,
 .starlight-aside__title,
 .pagination-links a > span:first-child {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.06em;
-  line-height: 1.4;
-  text-transform: uppercase;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 20px;
+  text-transform: none;
 }
 
 * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
@@ -128,22 +128,44 @@
 .adbg-open-app:hover,
 .sidebar-content a.adbg-open-app:hover { background: var(--color-accent-hover); color: var(--color-on-accent); }
 
-/* Compact search: 32 px, bordered, mono 12, "Search" + Ctrl K. */
+/* Search: one 32 px field with a quiet "Ctrl K" hint at the end. */
 .adbg-docs-actions site-search button[data-open-modal] {
-  width: 200px;
+  width: 220px;
   height: 32px;
   gap: 8px;
   padding: 0 6px 0 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
+  background: var(--adbg-surface-alt);
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.adbg-docs-actions site-search button[data-open-modal]:hover { border-color: var(--adbg-border-strong); color: var(--color-text-secondary); }
+.adbg-docs-actions site-search button[data-open-modal] > svg { width: 14px; height: 14px; }
+/* Starlight renders <kbd><kbd>Ctrl</kbd><kbd>K</kbd></kbd>: one small chip, no keycaps. */
+.adbg-docs-actions site-search button > kbd {
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  margin-inline-start: auto;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
   background: var(--color-bg);
   color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
 }
-.adbg-docs-actions site-search button[data-open-modal]:hover { border-color: var(--adbg-border-strong); color: var(--color-text); }
-.adbg-docs-actions site-search button[data-open-modal] > svg { width: 14px; height: 14px; }
-.adbg-docs-actions site-search kbd { background: var(--adbg-surface-alt); color: var(--color-muted); }
+.adbg-docs-actions site-search button > kbd kbd {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
 
 /* Below 50rem: wordmark, search icon and theme pill; the menu button sits at the
    right edge (fixed); the links and "Open app" are in the menu. */
@@ -184,39 +206,57 @@
 .sidebar-content .adbg-mobile-links a:not(.adbg-open-app) { color: var(--color-text-secondary); font-size: 14px; text-decoration: none; }
 .sidebar-content .adbg-mobile-links a.adbg-open-app { margin-inline-start: auto; height: 44px; }
 
-/* ---- Sidebar ---- */
+/* The sidebar scrolls only when taller than the viewport; its scrollbar shows on hover. */
+nav.sidebar { scrollbar-color: transparent transparent; }
+nav.sidebar:hover, nav.sidebar:focus-within { scrollbar-color: var(--scrollbar-thumb) transparent; }
+
+/* ---- Sidebar: plain group headings, rounded hover rows, filled active row
+   (as the app's own sidebar), no tree lines ---- */
 .sidebar-content { font-size: 14px; }
-.sidebar-content summary .large { color: var(--color-muted); }
-/* Group headers: mono labels, no caret. */
+.sidebar-content .top-level > li + li { margin-top: 16px; }
+.sidebar-content summary { padding: 0 8px 4px; cursor: default; }
 .sidebar-content summary .caret { display: none; }
-.sidebar-content summary { padding-inline: 0; }
-.sidebar-content a { color: var(--color-text-secondary); font-size: 14px; }
-.sidebar-content a.large { color: var(--color-text); font-size: 14px; font-weight: 500; }
-.sidebar-content a:hover { color: var(--color-text); }
-.sidebar-content a { border-radius: 0; }
-/* Active item: text colour and a 2 px rule on the left, no filled pill. */
+.sidebar-content summary .large {
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 20px;
+  text-transform: none;
+}
+.sidebar-content ul ul { display: flex; flex-direction: column; gap: 1px; }
+.sidebar-content ul ul li { margin: 0; padding: 0; border: 0; }
+.sidebar-content a,
+.sidebar-content a.large {
+  display: block;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+.sidebar-content a:hover { background: var(--color-hover); color: var(--color-text); }
 .sidebar-content a[aria-current='page'],
 .sidebar-content a[aria-current='page']:hover,
 .sidebar-content a[aria-current='page']:focus {
-  background: transparent;
+  background: var(--color-nav-selected);
   color: var(--color-text);
   font-weight: 500;
 }
-.sidebar-content ul ul li { margin-inline-start: 0; border-inline-start-color: var(--color-border); }
-.sidebar-content ul ul li:has(> a[aria-current='page']) { border-inline-start: 2px solid var(--color-text); padding-inline-start: calc(0.5rem - 1px); }
-.sidebar-content .top-level > li > a { padding-inline: 0; }
-.sidebar-content .top-level > li > a[aria-current='page'] { box-shadow: inset 2px 0 0 var(--color-text); padding-inline-start: 0.5rem; }
+.sidebar-content a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 
-/* ---- Page title: mono kicker, H1, no full-width rule below ---- */
-.adbg-kicker { margin: 16px 0 -8px; }
+/* ---- Page title: section name above the H1, no full-width rule below ---- */
+.adbg-kicker { margin: 16px 0 -12px; color: var(--color-text-secondary); font-weight: 500; }
 .content-panel + .content-panel { border-top: 0; padding-top: 0; }
-h1#_top { color: var(--color-text); letter-spacing: -0.025em; line-height: 46px; }
+h1#_top { color: var(--color-text); letter-spacing: -0.02em; line-height: 46px; }
 @media (max-width: 767px) { h1#_top { line-height: 34px; } }
 
 /* ---- Article ---- */
 .sl-markdown-content { color: var(--color-text-secondary); }
 .sl-markdown-content :is(h2, h3, h4) { color: var(--color-text); }
-.sl-markdown-content h2 { letter-spacing: -0.02em; }
+.sl-markdown-content h2 { letter-spacing: -0.01em; }
 .sl-markdown-content :is(h2, h3) { margin-top: 2.5rem; }
 .sl-markdown-content strong { color: var(--color-text); }
 .sl-markdown-content a:not(.card) { color: var(--color-text); text-decoration-color: var(--adbg-border-strong); text-underline-offset: 3px; }
@@ -231,50 +271,51 @@ h1#_top { color: var(--color-text); letter-spacing: -0.025em; line-height: 46px;
   font-size: 0.85em;
 }
 
-kbd {
+.sl-markdown-content kbd {
   padding: 0 0.3em;
   border: 1px solid var(--adbg-border-strong);
   border-bottom-width: 2px;
   border-radius: calc(var(--radius-control) - 2px);
   background: var(--color-subtle);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.85em;
 }
 
-/* Tables: hairline rows, mono labels in the head. */
+/* Tables: hairline rows, a shaded head. */
 .sl-markdown-content table { font-size: 14px; }
 .sl-markdown-content :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--color-border); }
 .sl-markdown-content th { border-bottom-color: var(--adbg-border-strong); background: var(--adbg-surface-alt); color: var(--color-muted); }
 
-/* Asides: a framed note with a mono title. */
+/* Asides: a framed note. */
 .starlight-aside {
   border: 1px solid var(--sl-color-asides-border);
   border-inline-start-width: 3px;
   border-radius: 8px;
 }
-.starlight-aside__title { font-size: 12px; }
 
-/* Steps: framed mono numbers on a hairline. */
+
+/* Steps: framed numbers on a hairline. */
 .sl-steps > li::before {
   border: 1px solid var(--adbg-border-strong);
   background: var(--color-bg);
   color: var(--color-text);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 400;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
 }
 .sl-steps > li::after { background-color: var(--color-border); }
 
-/* Tabs: a mono tab row, as above the landing page's code card. */
+/* Tabs: an underlined tab row. */
 starlight-tabs .tablist-wrapper { border-bottom: 1px solid var(--color-border); }
 starlight-tabs [role='tab'] {
-  padding: 8px 16px;
+  padding: 8px 14px;
   border-bottom: 2px solid transparent;
   color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 500;
 }
-starlight-tabs [role='tab'][aria-selected='true'] { border-bottom-color: var(--color-text); color: var(--color-text); font-weight: 400; }
+starlight-tabs [role='tab'][aria-selected='true'] { border-bottom-color: var(--color-text); color: var(--color-text); }
 
 /* Link cards and previous / next: framed, no shadow. */
 .sl-link-card,
@@ -288,7 +329,7 @@ starlight-tabs [role='tab'][aria-selected='true'] { border-bottom-color: var(--c
 .pagination-links .link-title { color: var(--color-text); font-size: 16px; }
 
 /* Right sidebar ("On this page"). */
-.right-sidebar-panel h2 { color: var(--color-muted); }
+.right-sidebar-panel h2 { color: var(--color-text); }
 .right-sidebar-panel a { color: var(--color-muted); font-size: 14px; }
 .right-sidebar-panel a:hover, .right-sidebar-panel a[aria-current='true'] { color: var(--color-text); }
 

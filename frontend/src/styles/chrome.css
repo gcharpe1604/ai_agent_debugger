@@ -1,6 +1,6 @@
-/* Shared site chrome (docs/frontend/landing-spec.md, Direction C): the mono
-   wordmark, the theme pill, the 56 px header bar and the site footer. Used by the
-   landing page, the auth pages, the app sidebar and the docs site
+/* Shared site chrome (docs/frontend/landing-spec.md): the wordmark, the theme
+   pill, the 56 px header bar and the site footer. Used by the landing page, the
+   auth pages, the app sidebar and the docs site
    (docs-site/src/styles/theme.css imports this file). tokens.css variables only. */
 :root {
   --adbg-container: 1280px;
@@ -25,7 +25,7 @@
 .adbg-mark { display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid var(--adbg-border-strong); border-radius: 4px; font-size: 10px; line-height: 1; }
 
 /* Theme pill: half-filled circle + "light" / "dark"; glyph only under 768 px. */
-.adbg-theme { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-bg); color: var(--color-text-secondary); font-family: var(--font-mono); font-size: 12px; line-height: 1; cursor: pointer; }
+.adbg-theme { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-bg); color: var(--color-text-secondary); font-family: var(--font-sans); font-size: 13px; font-weight: var(--weight-medium); line-height: 1; cursor: pointer; }
 .adbg-theme:hover { color: var(--color-text); }
 .adbg-theme:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .adbg-theme svg { flex: none; }
@@ -34,8 +34,8 @@
   .adbg-theme-name { display: none; }
 }
 
-/* Mono uppercase label: section kickers and footer column titles. */
-.adbg-label { margin: 0; color: var(--color-muted); font-family: var(--font-mono); font-size: 12px; font-weight: var(--weight-regular); letter-spacing: .06em; line-height: 1.4; text-transform: uppercase; }
+/* Small label: page kickers and footer column titles. Plain Inter, sentence case. */
+.adbg-label { margin: 0; color: var(--color-text); font-family: var(--font-sans); font-size: 14px; font-weight: var(--weight-semibold); line-height: 20px; }
 
 /* 56 px header bar with a hairline. */
 .adbg-header { flex: none; border-bottom: 1px solid var(--color-border); background: var(--color-bg); }

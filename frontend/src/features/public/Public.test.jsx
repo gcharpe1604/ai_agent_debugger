@@ -110,7 +110,7 @@ describe('public routes', () => {
       'Instrument in minutes', 'Find failed runs across agents', 'See the whole run', 'Read the failing step', 'Watch error rate and latency', 'The span path', 'Trace your first run.',
     ])
     expect([...document.querySelectorAll('.lp-row-label')].map(label => [label.tagName, label.textContent])).toEqual([
-      ['P', '01 · Quickstart'], ['P', '02 · Runs'], ['P', '03 · Trace'], ['P', '04 · Inspector'], ['P', '05 · Dashboard'], ['P', '06 · Architecture'],
+      ['P', 'Quickstart'], ['P', 'Runs'], ['P', 'Trace'], ['P', 'Inspector'], ['P', 'Dashboard'], ['P', 'Architecture'],
     ])
     expect(within(screen.getByRole('region', { name: 'Trace your first run.' })).queryByRole('img')).toBeNull()
   })

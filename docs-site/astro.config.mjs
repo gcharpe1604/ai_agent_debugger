@@ -42,8 +42,8 @@ export default defineConfig({
         // Mono kicker (sidebar section, or "Docs") above each page title.
         PageTitle: './src/components/PageTitle.astro',
       },
-      // Code blocks as the landing page's code card: token colours, mono 13/22,
-      // a tab row for titles (no terminal window chrome), no shadow.
+      // Code blocks as the landing page's code card: token colours, mono 13/22 code,
+      // a sans tab row for titles (no terminal window chrome), no shadow.
       expressiveCode: {
         themes: tokenThemes(),
         minSyntaxHighlightingColorContrast: 0,
@@ -59,10 +59,10 @@ export default defineConfig({
           codeLineHeight: '22px',
           codePaddingBlock: '16px',
           codePaddingInline: '16px',
-          uiFontFamily: 'var(--font-mono)',
-          uiFontSize: '12px',
-          // 12 px × 1.65 line height + 2 × 10 px = a 40 px tab, as on the landing page.
-          uiPaddingBlock: '10px',
+          uiFontFamily: 'var(--font-sans)',
+          uiFontSize: '13px',
+          // 13 px × 1.65 line height + 2 × 9 px ≈ a 40 px tab, as on the landing page.
+          uiPaddingBlock: '9px',
           uiPaddingInline: '16px',
           frames: {
             frameBoxShadowCssValue: 'none',

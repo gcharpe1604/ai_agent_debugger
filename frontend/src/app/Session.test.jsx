@@ -111,10 +111,7 @@ describe('registration', () => {
   async function fillRegistration(user) {
     await user.type(await screen.findByLabelText('Name', { exact: true }), 'Ada Lovelace')
     await user.type(screen.getByLabelText('Email'), ADA.email)
-    await user.click(screen.getByRole('button', { name: 'Continue', exact: true }))
     await user.type(screen.getByLabelText('Password', { exact: true }), 'correct horse battery')
-    await user.type(screen.getByLabelText('Confirm password', { exact: true }), 'correct horse battery')
-    await user.click(screen.getByRole('checkbox', { name: 'I agree to the Terms and Conditions' }))
     await user.click(screen.getByRole('button', { name: 'Create account' }))
   }
 
@@ -141,7 +138,7 @@ describe('registration', () => {
   it.each([
       ['409', json(409, { detail: 'Email already registered' }), async () => {
         expect(await screen.findByText('An account with this email already exists.')).toBeTruthy()
-        expect(screen.getByLabelText('Email').getAttribute('aria-invalid')).toBe('true') // back on step 1
+        expect(screen.getByLabelText('Email').getAttribute('aria-invalid')).toBe('true')
       }],
       ['422', json(422, { detail: [{ loc: ['body', 'password'], msg: 'server wording', type: 'string_too_short' }] }), async () => {
         expect(await screen.findByText('Use at least 8 characters.')).toBeTruthy()

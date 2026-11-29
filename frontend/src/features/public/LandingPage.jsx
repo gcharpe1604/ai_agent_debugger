@@ -47,33 +47,32 @@ const SPAN_TYPES = ['agent', 'model', 'tool', 'retrieval']
 
 const FEATURES = [
   {
-    key: 'runs', label: '02 · Runs', title: 'Find failed runs across agents',
+    key: 'runs', label: 'Runs', title: 'Find failed runs across agents',
     text: 'Filter every run by status, search by agent name or trace ID.',
     facts: [['cols', 'Timestamp, name, status, latency, spans, errors'], ['filter', 'Status, time range']],
     shot: 'failed',
   },
   {
-    key: 'trace', label: '03 · Trace', title: 'See the whole run',
+    key: 'trace', label: 'Trace', title: 'See the whole run',
     text: 'The span tree and the waterfall timeline show every step and how long it took.',
     chips: true,
     facts: [[<span key="retry" className="lp-retry" aria-hidden="true">↻</span>, 'A step that fails, then succeeds on retry, is a recovered retry, not a failed run.']],
     shot: 'tree',
   },
   {
-    key: 'inspector', label: '04 · Inspector', title: 'Read the failing step',
+    key: 'inspector', label: 'Inspector', title: 'Read the failing step',
     text: 'Every span opens in the inspector: Input / Output, Metadata, Events, Errors.',
     facts: [['redacted', 'Secret field names, recursively'], ['bounded', 'Payload bytes, depth and node count']],
     shot: 'inspector',
   },
   {
-    key: 'dashboard', label: '05 · Dashboard', title: 'Watch error rate and latency',
+    key: 'dashboard', label: 'Dashboard', title: 'Watch error rate and latency',
     text: 'Error rate, p50 and p95 latency per agent, and the most recent failures with their first error.',
     facts: [['per agent', 'Runs, p50, p95, error rate']],
     shot: 'dashboard',
   },
 ]
 
-const pad = number => String(number).padStart(2, '0')
 
 export default function LandingPage({ signedIn, dashboard, theme }) {
   const tabs = [
@@ -102,12 +101,12 @@ export default function LandingPage({ signedIn, dashboard, theme }) {
       </div>
     </section>
 
-    <Row id="quickstart-title" label="01 · Quickstart">
+    <Row id="quickstart-title" label="Quickstart">
       <h2 id="quickstart-title" className="lp-h2">Instrument in minutes</h2>
       <div className="lp-quickstart">
         <ol className="lp-steps">
           {STEPS.map(([title, text], index) => <li key={title}>
-            <span className="lp-step-number" aria-hidden="true">{pad(index + 1)}</span>
+            <span className="lp-step-number" aria-hidden="true">{index + 1}</span>
             <div><h3>{title}</h3><p>{text}</p></div>
           </li>)}
         </ol>
@@ -131,7 +130,7 @@ export default function LandingPage({ signedIn, dashboard, theme }) {
       </div>
     </Row>)}
 
-    <Row id="architecture-title" label="06 · Architecture">
+    <Row id="architecture-title" label="Architecture">
       <h2 id="architecture-title" className="lp-h2">The span path</h2>
       <Architecture/>
     </Row>

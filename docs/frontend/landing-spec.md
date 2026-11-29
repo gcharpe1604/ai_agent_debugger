@@ -1,5 +1,7 @@
 # Landing page — Direction C implementation spec
 
+> **User decision 2026-11-29, supersedes the type rules below:** no monospace uppercase labels and no wide letter-spacing anywhere in the UI. Section labels, captions, tabs, chips, fact keys, lane names and connector labels use Inter in sentence case (no "01 ·" numbering). JetBrains Mono stays only for code, file contents, API paths and identifiers, and the wordmark.
+
 Source of truth for layout: the canvas frames "C · Spec sheet" (desktop 1440, mobile 375, light and dark).
 Source of truth for copy in code blocks: `frontend/src/features/public/site.js` (`SDK_INSTALL`, `envSnippet`, `traceSessionSnippet`). Render from those constants; do not paste copies into JSX.
 
