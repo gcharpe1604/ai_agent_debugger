@@ -328,12 +328,22 @@ h1#_top { color: var(--color-text); letter-spacing: -0.02em; line-height: 46px; 
 .expressive-code .copy button { width: 28px; height: 28px; border-radius: 6px; }
 .sl-markdown-content .expressive-code { margin-block: 1.25rem; }
 
-/* Asides: a framed note. */
+/* Asides: a quiet note, not a coloured box. No fill, no frame, no "Note" /
+   "Caution" heading (the aside keeps it as its accessible name); a 2 px rule on
+   the left, neutral for notes and tips, amber or red for cautions and dangers. */
 .starlight-aside {
-  border: 1px solid var(--sl-color-asides-border);
-  border-inline-start-width: 3px;
-  border-radius: 8px;
+  padding: 2px 0 2px 16px;
+  border: 0;
+  border-inline-start: 2px solid var(--color-border-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
 }
+.starlight-aside--caution { border-inline-start-color: var(--color-warning); }
+.starlight-aside--danger { border-inline-start-color: var(--color-danger); }
+.starlight-aside__title { display: none; }
+.starlight-aside__content { color: inherit; }
+.starlight-aside__content strong, .starlight-aside__content a { color: var(--color-text); }
 
 
 /* Steps: framed numbers on a hairline. */
