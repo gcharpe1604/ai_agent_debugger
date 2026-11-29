@@ -14,7 +14,7 @@ const External = ({ href, children }) => <a href={href} target="_blank" rel="nor
 export default function PublicSite({ dashboard, signedIn }) {
   const theme = useTheme()
   const dark = theme.resolved === 'dark'
-  useEffect(() => { document.title = 'agent-debugger · Debug AI agents from the trace' }, [])
+  useEffect(() => { document.title = 'Agent Debugger · Debug AI agents from the trace' }, [])
   return <div className="public-site">
     <a className="skip-link" href="#public-main" onClick={event => { event.preventDefault(); document.getElementById('public-main')?.focus() }}>Skip to content</a>
     <header className="lp-nav">

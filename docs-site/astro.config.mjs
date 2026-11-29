@@ -6,7 +6,6 @@ import starlight from '@astrojs/starlight'
 import starlightLinksValidator from 'starlight-links-validator'
 import { tokenThemes } from './src/code-themes.mjs'
 
-const REPO = 'https://github.com/gcharpe1604/ai_agent_debugger'
 
 export default defineConfig({
   base: '/docs',
@@ -20,7 +19,9 @@ export default defineConfig({
     starlight({
       title: 'Agent Debugger',
       favicon: '/favicon.svg',
-      editLink: { baseUrl: `${REPO}/edit/main/docs-site/` },
+      // Page end: a page's own "Next" section, if it has one. No Starlight
+      // previous/next pagination and no "Edit page" link on any page.
+      pagination: false,
       pagefind: true,
       // Fails the build on a broken internal link or heading anchor.
       plugins: [starlightLinksValidator()],

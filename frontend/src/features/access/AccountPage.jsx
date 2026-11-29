@@ -40,7 +40,7 @@ function Showcase() {
       <p className="auth-showcase-title">Find the step that failed.</p>
       <p>Every model call, tool call and retry from your agent, recorded as one trace you can open and read.</p>
     </div>
-    <div className="auth-showcase-shot"><img src={`/landing/hero-${resolved}.webp`} width="2400" height="1034" alt="" loading="lazy" decoding="async"/></div>
+    <div className="auth-showcase-shot"><img src={`/landing/auth-trace-${resolved}.webp`} width="1388" height="1034" alt="" loading="lazy" decoding="async"/></div>
   </aside>
 }
 
