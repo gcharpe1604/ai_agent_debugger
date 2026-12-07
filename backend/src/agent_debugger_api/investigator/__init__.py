@@ -4,7 +4,10 @@ Design: `docs/proposals/investigator.md` (a proposal; only D1 and D7 are decided
 This package replaces the rule-engine scaffold in `analysis/`, which stays
 empty and unused (proposal C12).
 
-    snapshot.py   bounded input snapshot and deterministic facts (§3, §4)
+    facts.py      deterministic facts about a trace (§4), shared by the three below
+    snapshot.py   bounded input snapshot (§3)
+    trace_index.py  read-only index: lookups, paged span list, plain-text search
+    triage.py     bounded overview of a trace of any size: flagged spans and a collapsed skeleton
     schema.py     structured output of the model (§5)
     provider.py   provider port and the scripted stub (§7)
     attempts.py   analysis attempt record and store port
