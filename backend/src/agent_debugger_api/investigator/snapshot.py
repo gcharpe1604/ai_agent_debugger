@@ -28,7 +28,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from ..contracts import PayloadState, SpanRecord, StatusCode, TraceRead
+from ..contracts import PayloadState, StatusCode, TraceRead
+from .facts import RESULT_STATUS, RetryGroup, build_structure, find_retry_groups, group_versions, originating_errors
 
 SCHEMA_VERSION = 1
 REDACTED_MARKER = "[redacted]"
@@ -42,8 +43,6 @@ SHRUNK_EXCERPTS = "shrunk_decisive_payload_excerpts"
 
 _ATTRIBUTE_PREFIX = "debugger."
 _ATTRIBUTE_KEYS = frozenset({"http.response.status_code"})
-_STEP = "debugger.step"
-_RESULT_STATUS = "debugger.result.status"
 
 
 @dataclass(frozen=True)
@@ -131,13 +130,6 @@ class Rollup(_Model):
     last_offset_ms: float
 
 
-class RetryGroup(_Model):
-    span_ids: tuple[str, ...]  # in attempt order; the last one decides the outcome
-    outcome: Literal["recovered", "exhausted", "no_error"]
-    basis: Literal["retry_of", "step_attempt"]
-    step: str | None = None
-
-
 class Facts(_Model):
     originating_error_span_ids: tuple[str, ...]
     retry_groups: tuple[RetryGroup, ...]
@@ -206,150 +198,27 @@ def _excerpt(text: str, head: int, tail: int) -> str:
 
 
 class _Trace:
-    """Parent index, order and facts for one trace. Built once; rendering reads it."""
+    """One trace read through `facts.py`, plus the decisive set. Built once; rendering reads it."""
 
     def __init__(self, trace: TraceRead, limits: SnapshotLimits) -> None:
         self.limits = limits
-        versions: dict[str, list[tuple[str, SpanRecord]]] = defaultdict(list)
-        for stored in trace.spans:
-            versions[stored.record.span_id].append((stored.content_hash, stored.record))
-        for items in versions.values():
-            items.sort(key=lambda item: (item[1].started_at, item[0]))
-        self.versions = dict(versions)
-        # Structure is read from one version per span: the earliest, then lowest hash.
-        self.primary = {span_id: items[0][1] for span_id, items in self.versions.items()}
-        self.conflicted = {
-            span_id
-            for span_id, items in self.versions.items()
-            if len(items) > 1 or span_id in trace.conflicted_span_ids
-        }
-        self.error = {
-            span_id: any(record.status_code is StatusCode.ERROR for _, record in items)
-            for span_id, items in self.versions.items()
-        }
+        grouped = group_versions(trace)
+        self.versions, self.primary = grouped.versions, grouped.primary
+        self.conflicted, self.error = grouped.conflicted, grouped.error
         self.run_start = min(record.started_at for record in self.primary.values())
         self.run_end = max(record.ended_at for items in self.versions.values() for _, record in items)
-        self._index()
-        self._facts()
+
+        structure = build_structure(self.primary)
+        self.roots, self.orphans, self.cycle_span_ids = structure.roots, structure.orphans, structure.cycle_span_ids
+        self.tops, self.tree_parent, self.children = structure.tops, structure.tree_parent, structure.children
+        self.order, self.depth, self.position = structure.order, structure.depth, structure.position
+
+        self.originating = originating_errors(structure, self.error)
+        self.retry_groups, self.dangling = find_retry_groups(self.primary, self.error, self.position)
         self._decisive()
 
     def key(self, span_id: str) -> tuple[int, str]:
         return (self.primary[span_id].started_at, span_id)
-
-    def _index(self) -> None:
-        primary = self.primary
-        parent = {span_id: record.parent_span_id for span_id, record in primary.items()}
-        self.roots = sorted((s for s in primary if parent[s] is None), key=self.key)
-        self.orphans = sorted((s for s in primary if parent[s] is not None and parent[s] not in primary), key=self.key)
-
-        children: dict[str, list[str]] = defaultdict(list)
-        for span_id, parent_id in parent.items():
-            if parent_id in primary:
-                children[parent_id].append(span_id)
-
-        reachable, stack = set(), self.roots + self.orphans
-        while stack:
-            span_id = stack.pop()
-            if span_id not in reachable:
-                reachable.add(span_id)
-                stack.extend(children[span_id])
-
-        # What is left hangs on a parent cycle. Each cycle is entered at its
-        # earliest member; that member's parent edge is cut so the walk ends.
-        on_cycle, entries = set(), []
-        for span_id in sorted(set(primary) - reachable, key=self.key):
-            if span_id in on_cycle:
-                continue
-            seen, current = [], span_id
-            while current not in seen and current not in reachable and current not in on_cycle:
-                seen.append(current)
-                current = parent[current]
-            if current in seen:
-                members = seen[seen.index(current):]
-                on_cycle.update(members)
-                entries.append(min(members, key=self.key))
-        self.cycle_span_ids = sorted(on_cycle)
-        for entry in entries:
-            children[parent[entry]].remove(entry)
-        self.tops = sorted(self.roots + self.orphans + entries, key=self.key)
-        self.tree_parent = {s: (parent[s] if parent[s] in primary and s not in entries else None) for s in primary}
-        self.children = {s: sorted(children[s], key=self.key) for s in primary}
-
-        self.order, self.depth = [], {}
-        stack = [(span_id, 0) for span_id in reversed(self.tops)]
-        while stack:
-            span_id, depth = stack.pop()
-            self.order.append(span_id)
-            self.depth[span_id] = depth
-            stack.extend((child, depth + 1) for child in reversed(self.children[span_id]))
-        self.position = {span_id: index for index, span_id in enumerate(self.order)}
-
-    def _facts(self) -> None:
-        primary = self.primary
-        error_below: dict[str, bool] = {}
-        for span_id in reversed(self.order):  # children before parents
-            error_below[span_id] = any(self.error[c] or error_below[c] for c in self.children[span_id])
-        self.originating = [s for s in self.order if self.error[s] and not error_below[s]]
-
-        # Chains: connected by retry_of_span_id.
-        leader = {span_id: span_id for span_id in primary}
-
-        def find(span_id: str) -> str:
-            while leader[span_id] != span_id:
-                leader[span_id] = leader[leader[span_id]]
-                span_id = leader[span_id]
-            return span_id
-
-        dangling = []
-        for span_id, record in primary.items():
-            target = record.retry_of_span_id
-            if target is None:
-                continue
-            if target in primary:
-                leader[find(span_id)] = find(target)
-            else:
-                dangling.append(span_id)
-        self.dangling = sorted(dangling)
-        chains: dict[str, list[str]] = defaultdict(list)
-        for span_id in primary:
-            chains[find(span_id)].append(span_id)
-        groups = [(members, "retry_of") for members in chains.values() if len(members) > 1]
-        chained = {span_id for members, _ in groups for span_id in members}
-
-        # Fallback: same parent, same debugger.step, distinct attempt numbers.
-        by_step: dict[tuple[str | None, str], list[str]] = defaultdict(list)
-        for span_id, record in primary.items():
-            step = record.attributes.get(_STEP)
-            if span_id not in chained and step and record.attempt is not None:
-                by_step[(record.parent_span_id, step)].append(span_id)
-        for members in by_step.values():
-            attempts = {primary[span_id].attempt for span_id in members}
-            if len(members) > 1 and len(attempts) == len(members):
-                groups.append((members, "step_attempt"))
-
-        retry_groups = []
-        for members, basis in groups:
-            ordered = sorted(
-                members,
-                key=lambda s: (-1 if primary[s].attempt is None else primary[s].attempt, primary[s].started_at, s),
-            )
-            if self.error[ordered[-1]]:
-                outcome = "exhausted"
-            elif any(self.error[span_id] for span_id in ordered[:-1]):
-                outcome = "recovered"
-            else:
-                outcome = "no_error"
-            steps = {primary[span_id].attributes.get(_STEP) for span_id in ordered}
-            retry_groups.append(
-                RetryGroup(
-                    span_ids=tuple(ordered),
-                    outcome=outcome,
-                    basis=basis,
-                    step=steps.pop() if len(steps) == 1 else None,
-                )
-            )
-        retry_groups.sort(key=lambda group: min(self.position[span_id] for span_id in group.span_ids))
-        self.retry_groups = tuple(retry_groups)
 
     def _decisive(self) -> None:
         """§3.3: spans that are never dropped and never collapsed."""
@@ -482,7 +351,7 @@ class _Trace:
             run=RunInfo(
                 root_span_id=root,
                 execution_mode=modes[0] if modes else "",
-                result_status=primary[root].attributes.get(_RESULT_STATUS) if root else None,
+                result_status=primary[root].attributes.get(RESULT_STATUS) if root else None,
                 started_at_ns=self.run_start,
                 duration_ms=_ms(self.run_end - self.run_start),
                 span_count_total=len(primary),
