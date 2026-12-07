@@ -1,15 +1,14 @@
 // Actual SDK captures from the normal backend. No seeded records or fallback.
 import { selectRuns } from './runRepository.js'
 import { createDurableAdapters } from './durableRepository.js'
+import { createAccountAdapter } from './accountRepository.js'
 
-// Which read API the UI uses. 'local' (default) is the in-memory local-1
-// profile; 'durable' reads ClickHouse through /api/v1/projects. The URL
-// (?source=durable) wins over the build setting (VITE_DATA_SOURCE=durable).
-// An unknown value falls back to local; a failed read never switches source.
-export function resolveSource(search = '', configured = undefined) {
-  const requested = new URLSearchParams(search).get('source')
-  if (requested === 'durable' || requested === 'local') return requested
-  return configured === 'durable' ? 'durable' : 'local'
+// Which read API the UI uses. 'durable' (default) reads ClickHouse through
+// /api/v1/projects and needs a signed-in session; '?source=local' selects the
+// in-memory local-1 profile. Any other value is durable; a failed read never
+// switches source.
+export function resolveSource(search = '') {
+  return new URLSearchParams(search).get('source') === 'local' ? 'local' : 'durable'
 }
 
 const elapsed = (end, start) => Number(BigInt(end) - BigInt(start)) / 1e6
@@ -20,7 +19,7 @@ function runView(run) {
     name: run.name, startedAt: run.started_at, service: run.service,
     durationMs: run.end_time_unix_nano ? elapsed(run.end_time_unix_nano, run.start_time_unix_nano) : null,
     outcome: run.status === 'OK' ? 'Completed' : run.status === 'ERROR' ? 'Failed' : 'Unknown',
-    completeness: 'Unknown', recordedErrorCount: run.recorded_error_spans, executionMode: run.execution_mode, localDependencies: run.local_dependencies,
+    completeness: 'Unknown', recordedErrorCount: run.recorded_error_spans, spanCount: run.captured_span_count ?? null, executionMode: run.execution_mode, localDependencies: run.local_dependencies,
     recovered: run.recorded_recovered_retry === true, investigation: 'Unavailable', findingCount: null,
     firstError: firstErrorView(run.first_error),
   }
@@ -54,8 +53,8 @@ function spanView(span, run) {
   }
 }
 
-export function createApiAdapters(fetcher = fetch, { source = 'local' } = {}) {
-  if (source === 'durable') return createDurableAdapters(fetcher)
+export function createApiAdapters(fetcher = fetch, { source = 'local', onUnauthorized } = {}) {
+  if (source === 'durable') return { ...createDurableAdapters(fetcher, { onUnauthorized }), accountAdapter: createAccountAdapter(fetcher) }
   let workspace
   const scope = projectId => { if (projectId !== workspace?.id) throw new Error('Captured workspace unavailable') }
   async function read(path, signal) {
@@ -93,6 +92,7 @@ export function createApiAdapters(fetcher = fetch, { source = 'local' } = {}) {
         retryOf: reference(retry_of), retries: retries.map(reference),
         inputCapture: { state: 'disabled', reason: 'This profile captures span metadata only.' },
         outputCapture: { state: 'disabled', reason: 'This profile captures span metadata only.' },
+        errorCapture: { state: 'disabled', reason: 'This profile captures span metadata only.' },
       }
     },
   }

@@ -1,9 +1,11 @@
-// Investigation API (POST/GET /api/v1/projects/local/runs/{id}/investigations):
+// Investigation API (POST/GET /api/v1/projects/default/runs/{id}/investigations):
 // grounded findings from the backend investigator, mapped onto the evidence UI's
 // view model. Read failures are thrown; nothing here substitutes fixture data.
-// Server error text is never shown: only status-based messages.
+// Every call sends the session cookie; a 401 calls onUnauthorized and throws kind
+// 'expired', like the durable read adapter. Server error text is never shown: only
+// status-based messages.
 
-const BASE = '/api/v1/projects/local'
+const BASE = '/api/v1/projects'
 const STATES = { pending: 'Pending', running: 'Running', completed: 'Completed', failed: 'Failed' }
 const PRIORITY = { HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
 const CLAIMS = { observed_failure: 'Observed failure', suspected_origin: 'Suspected origin', recovered_failure: 'Recovered failure', inconsistency: 'Inconsistency', completeness: 'Completeness' }
@@ -70,10 +72,15 @@ function attemptView(attempt, spanNames) {
   return view
 }
 
-export function createDurableInvestigations(fetcher, { readRun }) {
+export function createDurableInvestigations(fetcher, { readRun, project, onUnauthorized }) {
   const attempts = new Map()  // attempt id -> view, for readSource
   async function call(path, init, signal) {
-    return fetcher(BASE + path, { signal, cache: 'no-store', headers: { Accept: 'application/json' }, ...init })
+    const response = await fetcher(`${BASE}/${project}${path}`, { signal, cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' }, ...init })
+    if (response.status === 401) {
+      onUnauthorized?.()
+      throw Object.assign(new Error('Your session has ended. Sign in again.'), { kind: 'expired', status: 401 })
+    }
+    return response
   }
   async function configured(signal) {
     const response = await call('/investigator', {}, signal)

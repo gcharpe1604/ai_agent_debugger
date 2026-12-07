@@ -95,3 +95,86 @@ def test_retry_links_use_explicit_application_step_and_attempt(captured):
     assert spans[1].attributes["debugger.retry_of"] == f"{spans[0].context.span_id:016x}"
     assert spans[0].status.status_code.name == "ERROR"
     assert spans[1].status.status_code.name == "OK"
+
+
+# Async methods behind a sync wrapper (the openai package's AsyncOpenAI does this):
+# the span must cover the awaited call, not just the creation of the coroutine.
+def _async_behind_sync_wrapper(delay, *, fail=False, keep_wrapped=True):
+    async def create(**kwargs):
+        await asyncio.sleep(delay)
+        if fail:
+            raise RuntimeError("provider down")
+        return {"answer": kwargs["prompt"].upper()}
+
+    def wrapper(*args, **kwargs):  # a plain def that returns a coroutine
+        return create(*args, **kwargs)
+    if keep_wrapped:
+        wrapper.__wrapped__ = create  # what functools.wraps sets
+    return wrapper
+
+
+@pytest.mark.parametrize("keep_wrapped", [True, False], ids=["functools-wraps", "no-wrapped-attribute"])
+def test_async_function_behind_a_sync_wrapper_is_timed_until_awaited(captured, keep_wrapped):
+    with TraceSession("async-wrapper", endpoint="local") as session:
+        traced = session.wrap_callable(_async_behind_sync_wrapper(0.05, keep_wrapped=keep_wrapped), "model", "create")
+        with session.operation("agent", "agent.run"):
+            result = asyncio.run(traced(prompt="hi"))
+    assert result == {"answer": "HI"}
+    spans = {span.name: span for span in captured.get_finished_spans()}
+    span = spans["create"]
+    assert (span.end_time - span.start_time) / 1e9 >= 0.045
+    assert span.status.status_code.name == "OK"
+    assert span.parent.span_id == spans["agent.run"].context.span_id
+
+
+@pytest.mark.parametrize("keep_wrapped", [True, False], ids=["functools-wraps", "no-wrapped-attribute"])
+def test_async_failure_behind_a_sync_wrapper_marks_the_span_error(captured, keep_wrapped):
+    with TraceSession("async-wrapper", endpoint="local") as session:
+        traced = session.wrap_callable(_async_behind_sync_wrapper(0.01, fail=True, keep_wrapped=keep_wrapped), "model", "create")
+        with pytest.raises(RuntimeError, match="provider down"):
+            asyncio.run(traced(prompt="hi"))
+    span = next(span for span in captured.get_finished_spans() if span.name == "create")
+    assert span.status.status_code.name == "ERROR"
+    assert [event.attributes["exception.type"] for event in span.events] == ["RuntimeError"]
+
+
+def test_instrument_wraps_an_async_method_behind_a_sync_wrapper(captured):
+    class Completions:
+        pass
+    completions = Completions()
+    completions.create = _async_behind_sync_wrapper(0.05)
+    with TraceSession("async-wrapper", endpoint="local") as session:
+        session.instrument(completions, {"create": ("model", "chat.completions.create")})
+        assert asyncio.run(completions.create(prompt="ok")) == {"answer": "OK"}
+    span = next(span for span in captured.get_finished_spans() if span.name == "chat.completions.create")
+    assert (span.end_time - span.start_time) / 1e9 >= 0.045
+
+
+def test_span_made_between_call_and_await_keeps_the_callers_parent(captured):
+    # No __wrapped__: the SDK learns the call is async only from its result.
+    with TraceSession("async-wrapper", endpoint="local") as session:
+        traced = session.wrap_callable(_async_behind_sync_wrapper(0.01, keep_wrapped=False), "model", "create")
+
+        async def agent():
+            with session.operation("agent", "agent.run"):
+                pending = traced(prompt="hi")
+                with session.operation("custom", "between"):  # before the await
+                    pass
+                return await pending
+        assert asyncio.run(agent()) == {"answer": "HI"}
+    spans = {span.name: span for span in captured.get_finished_spans()}
+    assert spans["between"].parent.span_id == spans["agent.run"].context.span_id
+    assert spans["create"].parent.span_id == spans["agent.run"].context.span_id
+
+
+def test_awaiting_in_another_task_does_not_fail_to_detach_context(captured, caplog):
+    with TraceSession("async-wrapper", endpoint="local") as session:
+        traced = session.wrap_callable(_async_behind_sync_wrapper(0.01, keep_wrapped=False), "model", "create")
+
+        async def agent():
+            with session.operation("agent", "agent.run"):
+                return await asyncio.gather(traced(prompt="a"), traced(prompt="b"))
+        assert asyncio.run(agent()) == [{"answer": "A"}, {"answer": "B"}]
+    assert "Failed to detach context" not in caplog.text
+    spans = [span for span in captured.get_finished_spans() if span.name == "create"]
+    assert len(spans) == 2 and all((span.end_time - span.start_time) / 1e9 >= 0.009 for span in spans)

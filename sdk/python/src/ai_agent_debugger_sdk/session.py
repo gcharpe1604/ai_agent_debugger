@@ -6,6 +6,7 @@ import os
 import sys
 from urllib.parse import urlsplit
 
+from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -89,25 +90,42 @@ class TraceSession:
             self.provider.shutdown()
         return False
 
+    def _start(self, kind, name, attributes):
+        """Start a span under the current one without making it current."""
+        span = self.tracer.start_span(name, record_exception=False, set_status_on_exception=False)
+        span.set_attribute("debugger.operation.type", kind)
+        for key, value in (attributes or {}).items():
+            span.set_attribute(key, value)
+        return span
+
+    @staticmethod
+    def _end(span, name, error=None):
+        if error is not None:
+            span.set_status(Status(StatusCode.ERROR))
+            # Preserve failure type without exporting credentials, prompts or stacks.
+            span.add_event("exception", {"exception.type": type(error).__name__, "exception.message": f"{type(error).__name__} during {name}"})
+        elif span.status.status_code == StatusCode.UNSET:
+            span.set_status(Status(StatusCode.OK))
+        span.end()
+
+    @staticmethod
+    def _current(span):
+        """Make `span` the current span only while code runs inside it."""
+        return trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False)
+
     @contextmanager
     def operation(self, kind, name, attributes=None):
         if not self.tracer:
             yield None
             return
-        with self.tracer.start_as_current_span(name, record_exception=False, set_status_on_exception=False) as span:
-            span.set_attribute("debugger.operation.type", kind)
-            for key, value in (attributes or {}).items():
-                span.set_attribute(key, value)
-            try:
+        span = self._start(kind, name, attributes)
+        try:
+            with self._current(span):
                 yield span
-            except BaseException as error:
-                span.set_status(Status(StatusCode.ERROR))
-                # Preserve failure type without exporting credentials, prompts or stacks.
-                span.add_event("exception", {"exception.type": type(error).__name__, "exception.message": f"{type(error).__name__} during {name}"})
-                raise
-            else:
-                if span.status.status_code == StatusCode.UNSET:
-                    span.set_status(Status(StatusCode.OK))
+        except BaseException as error:
+            self._end(span, name, error)
+            raise
+        self._end(span, name)
 
     def record_result(self, result):
         if self.root is None:
@@ -166,7 +184,9 @@ class TraceSession:
                 return f"{name} · {kwargs['step_id']} · attempt {kwargs.get('attempt', 1)}"
             return name
 
-        if inspect.iscoroutinefunction(function):
+        # unwrap: an async def behind a functools.wraps sync wrapper (the openai
+        # package's AsyncOpenAI methods) must be traced as async too.
+        if inspect.iscoroutinefunction(function) or inspect.iscoroutinefunction(inspect.unwrap(function)):
             @wraps(function)
             async def asynchronous(*args, **kwargs):
                 with self.operation(kind, label(args, kwargs), attributes(kwargs)) as span:
@@ -180,13 +200,40 @@ class TraceSession:
 
         @wraps(function)
         def synchronous(*args, **kwargs):
-            with self.operation(kind, label(args, kwargs), attributes(kwargs)) as span:
-                begin(span, kwargs)
-                self._capture_payload(span, "set_input", input_of, args, kwargs)
-                result = function(*args, **kwargs)
+            name_ = label(args, kwargs)
+            span = self._start(kind, name_, attributes(kwargs))
+            try:
+                with self._current(span):
+                    begin(span, kwargs)
+                    self._capture_payload(span, "set_input", input_of, args, kwargs)
+                    result = function(*args, **kwargs)
+            except BaseException as error:
+                self._end(span, name_, error)
+                raise
+            if inspect.isawaitable(result):
+                # A sync callable that returns a coroutine without saying so: the
+                # span stays open until the result is awaited, and is current only
+                # while it is awaited (so spans made before the await keep the
+                # caller's parent, and another task can await it).
+                async def awaited():
+                    try:
+                        with self._current(span):
+                            value = await result
+                    except BaseException as error:
+                        self._end(span, name_, error)
+                        raise
+                    done(span, name_, value)
+                    return value
+                return awaited()
+            done(span, name_, result)
+            return result
+
+        def done(span, name_, result):
+            try:
                 finish(span, result)
                 self._capture_payload(span, "set_output", output_of, (result,), {})
-                return result
+            finally:
+                self._end(span, name_)
         return synchronous
 
     def instrument(self, instance, operations, payloads=None):
