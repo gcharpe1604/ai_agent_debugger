@@ -28,6 +28,7 @@ coverage/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+.playwright-mcp/
 .DS_Store
 *.suo
 *.ntvs*
@@ -54,3 +55,6 @@ build/
 # Local verification artifacts are not needed to run or build the application.
 /frontend/verification/
 /docs/claude
+/ojt_logbook
+# Claude Code local state (worktrees, settings)
+/.claude/

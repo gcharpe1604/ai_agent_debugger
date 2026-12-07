@@ -12,6 +12,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from agent_debugger_api.api.routes.durable_runs import get_trace_store
+from agent_debugger_api.auth.deps import current_user
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
 from agent_debugger_api.ingest.settings import DEFAULT_PROJECT_ID
 from agent_debugger_api.main import app
@@ -19,12 +20,13 @@ from agent_debugger_api.trace_writer.clickhouse_store import ClickHouseTraceStor
 from agent_debugger_api.trace_writer.content_hash import content_hash
 from agent_debugger_api.trace_writer.settings import WriterSettings
 from agent_debugger_api.traces.read_store import LazyReadStore, read_client
+from tests.auth.factories import make_user
 from tests.clickhouse.harness import ClickHouseTestCase
 from tests.contracts.factories import PROJECT_B, T0, make_span
 
 ROOT, CHILD, GRANDCHILD, RETRY, OTHER = ("a" * 16, "b" * 16, "c" * 16, "d" * 16, "e" * 16)
 ABSENT = "f" * 16
-RUNS = "/api/v1/projects/local/runs"
+RUNS = "/api/v1/projects/default/runs"
 HOUR = 3_600_000_000_000  # ns; each list test gets its own hour so tests do not see each other's runs
 
 
@@ -43,6 +45,10 @@ class _ApiCase(unittest.TestCase):
 
     def setUp(self):
         app.dependency_overrides[get_trace_store] = lambda: self.store
+        # A logged-in user whose project is DEFAULT_PROJECT_ID; the real current_user is
+        # tested in tests/auth/test_authorization.py.
+        self.user = make_user(project_id=DEFAULT_PROJECT_ID)
+        app.dependency_overrides[current_user] = lambda: self.user
         self.addCleanup(app.dependency_overrides.clear)
         # Not a loopback client, and local mode is off: the local-1 gate must not apply.
         env = mock.patch.dict(os.environ)
@@ -55,7 +61,64 @@ class _ApiCase(unittest.TestCase):
         return self.client.get(path, params=params)
 
 
-class DurableReadClickHouseTests(ClickHouseTestCase, _ApiCase):
+class _FirstErrorCases:
+    """first_error in the run list, the same on ClickHouse and on the in-memory store."""
+
+    def list_by_trace(self, *spans):
+        self.store.insert_spans(list(spans))
+        # Every run here starts at T0; other tests in the class start an hour or more later.
+        return {r["trace_id"]: r for r in self.get(RUNS, started_from=T0, started_to=T0 + HOUR, limit=200).json()["runs"]}
+
+    def test_run_list_first_error_is_the_deepest_error_of_a_failed_run(self):
+        t = trace(0xE01)
+        runs = self.list_by_trace(
+            span(trace_id=t, status_code="ERROR", started_at=T0, ended_at=T0 + 900),
+            # An OK span between two ERROR spans: the root still carries the tool's error.
+            span(trace_id=t, span_id=CHILD, parent_span_id=ROOT, operation_type="agent", span_name="agent.run",
+                 started_at=T0 + 10, ended_at=T0 + 800),
+            span(trace_id=t, span_id=GRANDCHILD, parent_span_id=CHILD, operation_type="tool", span_name="tool.pay",
+                 status_code="ERROR", error_type="ToolTimeout", started_at=T0 + 20, ended_at=T0 + 30),
+        )
+        self.assertEqual(
+            runs[t]["first_error"],
+            {"span_id": GRANDCHILD, "span_name": "tool.pay", "operation_type": "tool",
+             "error_type": "ToolTimeout", "originating_error_span_count": 1},
+        )
+
+    def test_run_list_first_error_is_null_for_a_completed_run(self):
+        t = trace(0xE02)
+        runs = self.list_by_trace(
+            span(trace_id=t, started_at=T0, ended_at=T0 + 900),
+            span(trace_id=t, span_id=CHILD, parent_span_id=ROOT, operation_type="tool", started_at=T0 + 10, ended_at=T0 + 20),
+        )
+        self.assertEqual(runs[t]["status"], "OK")
+        self.assertIsNone(runs[t]["first_error"])
+
+    def test_run_list_first_error_is_null_for_a_recovered_retry(self):
+        t = trace(0xE03)
+        runs = self.list_by_trace(
+            span(trace_id=t, started_at=T0, ended_at=T0 + 900),
+            span(trace_id=t, span_id=CHILD, parent_span_id=ROOT, operation_type="tool", span_name="tool.pay",
+                 status_code="ERROR", error_type="Unavailable", attempt=1, started_at=T0 + 10, ended_at=T0 + 20),
+            span(trace_id=t, span_id=RETRY, parent_span_id=ROOT, operation_type="tool", span_name="tool.pay",
+                 attempt=2, retry_of_span_id=CHILD, started_at=T0 + 30, ended_at=T0 + 40),
+        )
+        self.assertEqual((runs[t]["status"], runs[t]["error_span_count"]), ("OK", 1))
+        self.assertIsNone(runs[t]["first_error"])
+
+    def test_run_list_first_error_counts_every_originating_error(self):
+        t = trace(0xE04)
+        runs = self.list_by_trace(
+            span(trace_id=t, status_code="ERROR", started_at=T0, ended_at=T0 + 900),
+            span(trace_id=t, span_id=OTHER, parent_span_id=ROOT, status_code="ERROR", span_name="later",
+                 started_at=T0 + 50, ended_at=T0 + 60),
+            span(trace_id=t, span_id=CHILD, parent_span_id=ROOT, status_code="ERROR", span_name="earlier",
+                 started_at=T0 + 10, ended_at=T0 + 20),
+        )
+        self.assertEqual((runs[t]["first_error"]["span_name"], runs[t]["first_error"]["originating_error_span_count"]), ("earlier", 2))
+
+
+class DurableReadClickHouseTests(ClickHouseTestCase, _FirstErrorCases, _ApiCase):
     def setUp(self):
         self.store = ClickHouseTraceStore(self.client, table=self.table)
         self.clickhouse = self.client
@@ -80,7 +143,7 @@ class DurableReadClickHouseTests(ClickHouseTestCase, _ApiCase):
         response = self.get(RUNS, started_from=base, started_to=base + HOUR)
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(body["project"], "local")
+        self.assertEqual(body["project"], "default")
         self.assertIsNone(body["next_cursor"])
         self.assertEqual([r["trace_id"] for r in body["runs"]], [new, rootless, old])
         self.assertEqual(
@@ -96,6 +159,7 @@ class DurableReadClickHouseTests(ClickHouseTestCase, _ApiCase):
                 "end_time_unix_nano": str(base + 900),  # latest span end, not the root's
                 "span_count": 2,
                 "error_span_count": 1,
+                "first_error": None,  # the root is OK: a completed run has no first error
             },
         )
         self.assertEqual((body["runs"][0]["status"], body["runs"][0]["name"]), ("ERROR", "rag.failed"))
@@ -386,25 +450,27 @@ class DurableReadValidationTests(_ApiCase):
         self.store = mock.Mock(spec=InMemoryTraceStore)
         super().setUp()
 
-    def test_only_the_local_project_exists(self):
+    def test_only_the_default_project_exists(self):
         for path in ("/api/v1/projects/other/runs", f"/api/v1/projects/other/runs/{trace(1)}",
                      f"/api/v1/projects/other/runs/{trace(1)}/spans/{ROOT}",
-                     f"/api/v1/projects/{DEFAULT_PROJECT_ID}/runs"):
+                     "/api/v1/projects/local/runs", f"/api/v1/projects/{DEFAULT_PROJECT_ID}/runs"):
             response = self.get(path)
             self.assertEqual((response.status_code, response.json()), (404, {"detail": "Project not found"}), path)
         self.assertEqual(self.store.mock_calls, [])
 
-    def test_local_project_is_read_with_the_resolved_uuid_never_the_string(self):
+    def test_default_project_is_read_with_the_users_project_id_never_the_string(self):
+        self.user = make_user(project_id=PROJECT_B)
         self.store.list_runs.return_value = []
         self.store.get_trace.return_value = None
         self.get(RUNS)
         self.get(f"{RUNS}/{trace(1)}")
-        self.assertEqual(self.store.list_runs.call_args.args[0], DEFAULT_PROJECT_ID)
-        self.assertEqual(self.store.get_trace.call_args.args, (DEFAULT_PROJECT_ID, trace(1)))
+        self.get(f"{RUNS}/{trace(1)}/spans/{ROOT}")
+        self.assertEqual(self.store.list_runs.call_args.args[0], PROJECT_B)
+        self.assertEqual(self.store.get_trace.call_args_list, [mock.call(PROJECT_B, trace(1))] * 2)
 
     def test_default_list_window_is_all_time_first_page_of_fifty(self):
         self.store.list_runs.return_value = []
-        self.assertEqual(self.get(RUNS).json(), {"project": "local", "runs": [], "next_cursor": None})
+        self.assertEqual(self.get(RUNS).json(), {"project": "default", "runs": [], "next_cursor": None})
         # limit + 1: the extra row only says whether another page exists.
         self.assertEqual(self.store.list_runs.call_args.args, (DEFAULT_PROJECT_ID, 0, 2**63 - 1, 51, None))
 
@@ -426,13 +492,10 @@ class DurableReadValidationTests(_ApiCase):
         self.get(RUNS, cursor=f"{T0}:{trace(7)}", limit=10)
         self.assertEqual(self.store.list_runs.call_args.args, (DEFAULT_PROJECT_ID, 0, 2**63 - 1, 11, (T0, trace(7))))
 
-    def test_project_listing_needs_no_store_and_no_local_mode(self):
+    def test_project_listing_is_the_users_one_project_and_needs_no_store_or_local_mode(self):
         response = self.get("/api/v1/projects")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            {"projects": [{"id": "local", "name": "Durable traces", "storage": "clickhouse", "authentication": "none"}]},
-        )
+        self.assertEqual(response.json(), [{"id": "default", "name": "Ada"}])
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(self.store.mock_calls, [])
         # The local profile is still gated on its own switch.
@@ -477,7 +540,7 @@ class DurableReadUnavailableStoreTests(_ApiCase):
             self.get(RUNS)
 
 
-class DurableReadFakeStoreTests(_ApiCase):
+class DurableReadFakeStoreTests(_FirstErrorCases, _ApiCase):
     """The same route over InMemoryTraceStore: the fake and ClickHouse must page alike."""
 
     def setUp(self):

@@ -30,10 +30,23 @@ jobs:
   integration:
     name: Backend + SDK integration
     runs-on: ubuntu-latest
-    # Same images as compose.yaml. tests/clickhouse uses throwaway scratch
-    # databases; tests/ingest creates and deletes its own scratch topics, so
-    # Kafka needs no kafka-init step here.
+    # Same images as compose.yaml. tests/clickhouse and tests/postgres use
+    # throwaway scratch databases; tests/ingest creates and deletes its own
+    # scratch topics, so Kafka needs no kafka-init step here.
     services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: agent_debugger
+          POSTGRES_USER: agent_debugger
+          POSTGRES_PASSWORD: agent_debugger
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U agent_debugger -d agent_debugger"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
       clickhouse:
         image: clickhouse/clickhouse-server:26.8
         env:
@@ -91,12 +104,14 @@ jobs:
           tests/integration/test_agent_payloads.py
           tests/integration/test_investigator_scenarios.py
           tests/integration/test_bedrock_smoke.py
-      - name: Backend unit tests (ClickHouse and Kafka tests required, not skipped)
+      - name: Backend unit tests (ClickHouse, Kafka and PostgreSQL tests required, not skipped)
         working-directory: backend
         env:
           CLICKHOUSE_REQUIRED: "1"
           KAFKA_REQUIRED: "1"
           KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+          POSTGRES_REQUIRED: "1"
+          DATABASE_URL: postgresql+asyncpg://agent_debugger:agent_debugger@localhost:5433/agent_debugger
         run: uv run --locked python -B -m unittest discover -s tests -t . -v
 
   frontend:
@@ -116,3 +131,43 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  docs:
+    name: Docs site build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs-site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci
+      # starlight-links-validator fails this step on a broken internal link.
+      - run: npm run build
+
+  images:
+    name: Docker images (build only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Backend image (API and trace writer)
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          push: false
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - name: Web image (frontend build + Caddy)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          push: false
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web

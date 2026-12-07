@@ -1,7 +1,9 @@
-"""POST/GET /api/v1/projects/local/runs/{trace_id}/investigations: route over the real engine and grounding.
+"""POST/GET /api/v1/projects/default/runs/{trace_id}/investigations: route over the real engine and grounding.
 
 The trace store is an InMemoryTraceStore, the provider a ScriptedProvider (or the
 Bedrock provider over a fake client), the attempt store the in-memory one. No ClickHouse.
+The caller is a logged-in user whose project is DEFAULT_PROJECT_ID (current_user is
+overridden); the real session check is in test_investigation_auth.py.
 """
 
 import os
@@ -9,6 +11,7 @@ import unittest
 from unittest import mock
 
 from agent_debugger_api.api.routes.durable_runs import get_trace_store
+from agent_debugger_api.auth.deps import current_user
 from agent_debugger_api.api.routes.investigations import (
     get_attempt_store,
     get_investigator_provider,
@@ -24,6 +27,7 @@ from agent_debugger_api.traces.read_store import TraceStoreUnavailable
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
+from tests.auth.factories import make_user
 from tests.contracts.factories import TRACE_1
 from tests.investigator.factories import (
     RESERVE,
@@ -34,7 +38,7 @@ from tests.investigator.factories import (
     sid,
 )
 
-BASE = f"/api/v1/projects/local/runs/{TRACE_1}/investigations"
+BASE = f"/api/v1/projects/default/runs/{TRACE_1}/investigations"
 QUOTE = '"quantity":0'
 SECRET = "provider said sk-synthetic-secret"
 
@@ -61,6 +65,8 @@ class InvestigationRouteCase(unittest.TestCase):
         app.dependency_overrides[get_trace_store] = lambda: self.store
         app.dependency_overrides[get_attempt_store] = lambda: self.attempts
         app.dependency_overrides[get_investigator_provider] = lambda: self.provider
+        self.user = make_user(project_id=DEFAULT_PROJECT_ID)
+        app.dependency_overrides[current_user] = lambda: self.user
         self.addCleanup(app.dependency_overrides.clear)
         self.client = TestClient(app)
 
@@ -84,6 +90,7 @@ class PostTests(InvestigationRouteCase):
         self.assertEqual(body["rejected"], [])
         self.assertNotIn("snapshot_json", body)
         self.assertEqual(len(body["snapshot_hash"]), 64)
+        self.assertEqual(body["project"], "default")
 
     def test_a_fabricated_span_is_reported_as_a_rejection_code_not_a_finding(self):
         self.provider = ScriptedProvider([output_dict(finding(suspicious_span_id=sid(99), evidence=[evidence(99)]))])
@@ -101,7 +108,7 @@ class PostTests(InvestigationRouteCase):
         self.assertNotIn("sk-synthetic", response.text)
 
     def test_an_unknown_trace_is_404_and_the_provider_is_not_called(self):
-        response = self.post(f"/api/v1/projects/local/runs/{'2' * 32}/investigations")
+        response = self.post(f"/api/v1/projects/default/runs/{'2' * 32}/investigations")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(self.provider.requests, [])
 
@@ -109,7 +116,7 @@ class PostTests(InvestigationRouteCase):
         self.assertEqual(self.post(f"/api/v1/projects/other/runs/{TRACE_1}/investigations").status_code, 404)
 
     def test_a_malformed_trace_id_is_422(self):
-        self.assertEqual(self.post("/api/v1/projects/local/runs/not-a-trace/investigations").status_code, 422)
+        self.assertEqual(self.post("/api/v1/projects/default/runs/not-a-trace/investigations").status_code, 422)
 
     def test_store_unavailable_is_503_and_no_attempt_is_left_behind(self):
         self.store = UnavailableStore()
@@ -204,6 +211,8 @@ class ProviderConfigTests(unittest.TestCase):
         self.store.insert_spans(stored_trace())
         app.dependency_overrides[get_trace_store] = lambda: self.store
         app.dependency_overrides[get_attempt_store] = InMemoryAttemptStore
+        user = make_user(project_id=DEFAULT_PROJECT_ID)
+        app.dependency_overrides[current_user] = lambda: user
         self.addCleanup(app.dependency_overrides.clear)
         self.addCleanup(lambda: app.state._state.pop("investigator_provider", None))
         app.state._state.pop("investigator_provider", None)
@@ -215,11 +224,11 @@ class ProviderConfigTests(unittest.TestCase):
 
     def test_the_configured_provider_is_named_before_any_attempt(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            response = TestClient(app).get("/api/v1/projects/local/investigator")
+            response = TestClient(app).get("/api/v1/projects/default/investigator")
         self.assertEqual(response.json(), {"kind": "scripted", "name": "stub-scripted", "model_id": "scripted-1", "region": None})
         with mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "bedrock", "BEDROCK_MODEL_ID": "m", "AWS_REGION": "eu-west-1"}, clear=True):
             app.state._state.pop("investigator_provider", None)
-            body = TestClient(app).get("/api/v1/projects/local/investigator").json()
+            body = TestClient(app).get("/api/v1/projects/default/investigator").json()
         self.assertEqual(body, {"kind": "bedrock", "name": "bedrock", "model_id": "m", "region": "eu-west-1"})
 
     def test_a_bad_setting_is_503_without_echoing_it(self):

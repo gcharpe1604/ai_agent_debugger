@@ -9,6 +9,7 @@ AI Agent Debugger: a platform for debugging AI agent executions through structur
 - `sdk/python` — `ai_agent_debugger_sdk`, a thin OTel-based capture SDK (`Debugger`, `TraceSession`, `HttpSpanExporter`).
 - `backend` — `agent_debugger_api`, a FastAPI app (`agent_debugger_api.main:app`).
 - `frontend` — a React 19 + Vite UI (JavaScript, no TypeScript).
+- `docs-site` — the public docs, an Astro Starlight site served at `/docs/` (`base: '/docs'`, output `dist/docs/`). Its theme imports `frontend/src/styles/tokens.css` and `chrome.css` (the wordmark, theme pill, header and footer shared with the landing page and the auth pages), and it reads the app's theme key `agent-debugger.frontend.v1.theme`. Built into the web image by `frontend/Dockerfile` and served by Caddy before the SPA fallback. Production is a Vultr VM (https://ai-agent-debugger.duckdns.org) using that Caddy route. The Vite dev server (5175) does not serve `/docs/`: run `docs-site` on 4321 or preview a combined build. UI text uses Inter only; JetBrains Mono is for code, identifiers and the wordmark (user decision 2026-11-29: no mono uppercase labels).
 - `examples/{tool_task_agent,rag_agent,research_planning_agent,langgraph_workflow_agent}` — four standalone agent workloads. Each depends on the SDK as an editable path dependency (`[tool.uv.sources]`). `examples/refund-agent` is legacy and **excluded** from the integration.
 
 The development shell is Windows PowerShell. The docs use `npm.cmd` and `.\.venv\Scripts\python.exe`.
@@ -24,6 +25,10 @@ uv run --project backend --locked uvicorn agent_debugger_api.main:app --host 127
 
 # Frontend (port 5175, strictPort; proxies /api -> 127.0.0.1:8008)
 cd frontend; npm.cmd run dev
+
+# Docs site (port 4321, http://localhost:4321/docs/). The build fails on a broken internal link.
+cd docs-site; npm.cmd run dev
+cd docs-site; npm.cmd run build
 
 # Run an agent. `ask` calls the live model; `run <SCENARIO>` is deterministic and makes no provider call.
 uv run --directory examples/rag_agent --locked python -m rag_agent ask '<question>'
@@ -81,7 +86,7 @@ Leftovers from the older design still exist in `backend/`: `db/` (SQLAlchemy/asy
 
 **Example agents:** each has a controlled (deterministic) mode and a live mode (one OpenAI-compatible HTTP endpoint, configured by the agent's ignored `.env`). Controlled runs mark the root span `debugger.execution.mode=controlled`, and their planner functions are recorded as custom operations, not model calls. `data/scenarios/*` are runtime inputs. `ground_truth/*` are evaluation-only expected outcomes, validated by `tests/ground_truth_schema.py` and never read at runtime or packaged.
 
-**Frontend:** `src/main.jsx` wires `createApiAdapters()` into `App`. `App`'s defaults are "disconnected" adapters, and tests inject fixture repositories (`src/test/fixtureRepository.js`, `src/data/*Fixtures.js`). Routing is hash-based (`app/routes.jsx`, default `#/projects/local/runs`). Features live in `src/features/{runs,trace,evidence,access}`, with pure model logic (`treeModel.js`, `timelineModel.js`, `*State.js`) kept separate from components and unit-tested. The API adapter must surface read failures and never substitute sample data. UI design references are in `docs/frontend/design-spec.md`.
+**Frontend:** `src/main.jsx` wires `createApiAdapters()` into `App`. `App`'s defaults are "disconnected" adapters, and tests inject fixture repositories (`src/test/fixtureRepository.js`, `src/data/*Fixtures.js`). Routing is hash-based (`app/routes.jsx`). The durable source is the default: an empty hash opens the public landing page `#/` (`src/features/public`, a lazy chunk), which neither waits for nor needs a session. Docs links go to the docs site at `/docs/` (same origin), not to an app route. The landing screenshots are in `frontend/public/landing/` (capture steps: `docs/frontend/screenshots.md`). The workspace (`#/projects/default`) needs a session. `?source=local` selects the local profile, which opens `#/projects/local`. Features live in `src/features/{runs,trace,evidence,access,public}`, with pure model logic (`treeModel.js`, `timelineModel.js`, `*State.js`) kept separate from components and unit-tested. The API adapter must surface read failures and never substitute sample data. UI design references are in `docs/frontend/design-spec.md`.
 
 ## Project handoff and working rules (OJT)
 
