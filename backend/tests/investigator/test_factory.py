@@ -22,7 +22,7 @@ from agent_debugger_api.trace_writer.content_hash import content_hash
 from tests.contracts.factories import PROJECT_A, TRACE_1
 from tests.investigator.factories import RESERVE, failed_tool_trace, retry_trace, sid
 
-ADAPTER = "agent_debugger_api.investigator.anthropic_messages"
+ADAPTER = "agent_debugger_api.investigator.bedrock_converse"
 
 
 class ModeTests(unittest.TestCase):
@@ -50,23 +50,23 @@ class LoopProviderTests(unittest.TestCase):
             self.assertIsInstance(provider, ToolLoopProvider)
         self.assertEqual((provider.name, provider.model_id), ("stub-scripted-loop", "scripted-1"))
 
-    def test_anthropic_without_the_adapter_module_is_not_configured(self):
+    def test_bedrock_without_the_adapter_module_is_not_configured(self):
         self.assertNotIn(ADAPTER, sys.modules)  # the adapter is not part of this change
         with self.assertRaises(ProviderNotConfigured):
-            loop_provider_from_env({"INVESTIGATOR_PROVIDER": "anthropic"})
+            loop_provider_from_env({"INVESTIGATOR_PROVIDER": "bedrock"})
 
-    def test_anthropic_is_built_by_the_adapter_module_once_it_exists(self):
+    def test_bedrock_is_built_by_the_adapter_module_once_it_exists(self):
         adapter = types.ModuleType(ADAPTER)
         built = object()
         seen = []
         adapter.provider_from_env = lambda env: seen.append(env) or built
-        env = {"INVESTIGATOR_PROVIDER": "Anthropic"}
-        with mock.patch.dict(sys.modules, {ADAPTER: adapter}), mock.patch.object(factory, "anthropic_messages", adapter, create=True):
+        env = {"INVESTIGATOR_PROVIDER": "Bedrock"}
+        with mock.patch.dict(sys.modules, {ADAPTER: adapter}), mock.patch.object(factory, "bedrock_converse", adapter, create=True):
             self.assertIs(loop_provider_from_env(env), built)
         self.assertEqual(seen, [env])
 
     def test_another_name_is_refused_without_repeating_it(self):
-        for name in ("bedrock", "openai", "secret-value"):  # bedrock has no tool-loop adapter
+        for name in ("anthropic", "openai", "secret-value"):  # the Anthropic adapter is deferred: no hook
             with self.assertRaises(ProviderNotConfigured) as raised:
                 loop_provider_from_env({"INVESTIGATOR_PROVIDER": name})
             self.assertNotIn("secret-value", str(raised.exception))

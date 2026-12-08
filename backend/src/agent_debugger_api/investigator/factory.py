@@ -1,15 +1,18 @@
 """Pick the investigator provider from the environment.
 
     INVESTIGATOR_MODE      agent (default) | single
-    INVESTIGATOR_PROVIDER  agent:  scripted (default) | anthropic
+    INVESTIGATOR_PROVIDER  agent:  scripted (default) | bedrock
                            single: scripted (default) | bedrock
 
 `agent` is the tool loop (`engine_agent.py`); `single` is the one-call path
 (`engine.py`), kept reachable until the loop has passed its evaluation
 (`investigator-agent.md` D11).
 
-The Anthropic adapter (`anthropic_messages.py`, spec §10.3) is not in the
-repository yet. Choosing it raises `ProviderNotConfigured` until the module exists.
+`bedrock` means a different adapter in each mode. In `single` it is the
+one-call `bedrock_provider.py`. In `agent` it is the Converse tool-loop adapter
+(`bedrock_converse.py`, spec §10.2), which is not in the repository yet:
+choosing it raises `ProviderNotConfigured` until the module exists. The
+Anthropic Messages adapter (spec §10.3) is deferred and has no hook here.
 """
 
 from __future__ import annotations
@@ -117,10 +120,10 @@ def loop_provider_from_env(environ: Mapping[str, str] | None = None) -> ToolLoop
     choice = (env.get("INVESTIGATOR_PROVIDER") or "scripted").strip().lower()
     if choice == "scripted":
         return ScriptedReader()
-    if choice == "anthropic":
+    if choice == "bedrock":
         try:
-            from . import anthropic_messages  # spec §10.3; not built yet
+            from . import bedrock_converse  # spec §10.2; not built yet
         except ImportError:
-            raise ProviderNotConfigured("the anthropic adapter is not installed") from None
-        return anthropic_messages.provider_from_env(env)
-    raise ProviderNotConfigured("INVESTIGATOR_PROVIDER must be 'anthropic' or 'scripted'")
+            raise ProviderNotConfigured("the bedrock tool-loop adapter is not installed") from None
+        return bedrock_converse.provider_from_env(env)
+    raise ProviderNotConfigured("INVESTIGATOR_PROVIDER must be 'bedrock' or 'scripted'")

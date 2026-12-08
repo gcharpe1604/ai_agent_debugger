@@ -548,8 +548,8 @@ class ProviderConfigTests(unittest.TestCase):
         self.assertEqual(steps[1]["args"]["status"], "ERROR")
         self.assertEqual(named, {"kind": "scripted", "name": "stub-scripted-loop", "model_id": "scripted-1", "region": None})
 
-    def test_anthropic_without_its_adapter_is_503_provider_not_configured(self):
-        with mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "anthropic"}, clear=True):
+    def test_bedrock_without_its_adapter_is_503_provider_not_configured(self):
+        with mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "bedrock"}, clear=True):
             response = self.client.post(BASE)
             named = self.client.get("/api/v1/projects/default/investigator")
         self.assertEqual(response.status_code, 503)
@@ -557,14 +557,14 @@ class ProviderConfigTests(unittest.TestCase):
         self.assertEqual(named.status_code, 503)
         self.assertEqual(self.attempts.history, [])
 
-    def test_anthropic_uses_the_adapter_module_once_it_exists(self):
+    def test_bedrock_uses_the_adapter_module_once_it_exists(self):
         import sys
         import types
 
-        adapter = types.ModuleType("agent_debugger_api.investigator.anthropic_messages")
+        adapter = types.ModuleType("agent_debugger_api.investigator.bedrock_converse")
         adapter.provider_from_env = lambda env: ScriptedToolLoopProvider([submit(output_dict())])
-        name = "agent_debugger_api.investigator.anthropic_messages"
-        with mock.patch.dict(sys.modules, {name: adapter}), mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "anthropic"}, clear=True):
+        name = "agent_debugger_api.investigator.bedrock_converse"
+        with mock.patch.dict(sys.modules, {name: adapter}), mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "bedrock"}, clear=True):
             body = self.finished(self.client.post(BASE))
         self.assertEqual((body["status"], body["outcome"]), ("completed", "no_issue_found"))
 
