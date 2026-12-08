@@ -428,10 +428,23 @@ class StopReasonTests(LoopCase):
         self.assertEqual(result.tool_calls, 1)
         self.assertTrue(self.ctx.ledger.seen(sid(RESERVE)))
 
-    def test_context_exceeded_forces_the_submit(self):
-        result = self.run_script(turn(get_span("a", RESERVE)), StepResponse((), "context_exceeded"), submit(ABSTAIN))
-        self.assert_forced(result, "context_exceeded")
-        self.assertEqual((result.turns, result.final_args), (3, ABSTAIN))
+    def test_context_exceeded_fails_the_loop_without_a_forced_submit(self):
+        result = self.run_script(turn(get_span("a", RESERVE)), StepResponse((), "context_exceeded"))
+        self.assertEqual((result.failure_code, result.final_args), ("context_exceeded", None))
+        self.assertEqual((result.forced_submit, result.forced_reason), (False, None))
+        self.assertEqual((result.turns, result.tool_calls), (2, 1))
+        self.assertEqual(len(self.requests), 2)  # no further call: it would send the same context again
+        self.assertEqual([s.stop_reason for s in result.steps if s.kind == "model"], ["tool_use", "context_exceeded"])
+
+    def test_context_exceeded_runs_no_call_that_came_with_it(self):
+        result = self.run_script(StepResponse((get_span("a", RESERVE),), "context_exceeded"))
+        self.assertEqual((result.failure_code, self.ctx.tool_calls), ("context_exceeded", 0))
+        self.assertEqual(self.ctx.ledger.calls, ())
+
+    def test_context_exceeded_on_the_forced_submit(self):
+        result = self.run_script(said(), said(), StepResponse((), "context_exceeded"))
+        self.assertEqual((result.failure_code, result.final_args), ("context_exceeded", None))
+        self.assertEqual((result.forced_submit, result.forced_reason, result.turns), (True, "end_turn", 3))
 
     def test_tool_use_without_a_call_is_treated_as_malformed(self):
         result = self.run_script(said("About to call a tool.", "tool_use"), submit(ABSTAIN))
@@ -467,7 +480,6 @@ class ForcedSubmitTests(LoopCase):
             "empty": StepResponse((), "end_turn"),
             "cut submit call": StepResponse((ToolCall("s", "submit_findings", {"verdict": "findings"}),), "max_tokens"),
             "malformed": StepResponse((ToolCall("s", "submit_findings", FINDINGS),), "malformed"),
-            "context exceeded": StepResponse((), "context_exceeded"),
             "tool_use without a call": said("x", "tool_use"),
         }
         for name, reply in replies.items():

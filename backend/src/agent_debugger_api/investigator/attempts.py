@@ -23,9 +23,13 @@ FailureCode = Literal[
     "provider_error",  # the investigator's provider failed; never a finding
     "invalid_output",  # not JSON, wrong shape, or verdict and findings disagree
     "internal_error",  # snapshot build or grounding raised; nothing ungrounded is kept
+    # Agent loop only (`investigator-agent.md` §6):
+    "provider_refused",  # the model refused a turn
+    "context_exceeded",  # the provider rejected the request as too long; no forced submit follows
 ]
+AttemptMode = Literal["direct", "bounded_read_only"]  # `analysis-engine.md` §4: one call, or the tool loop
 
-# pending -> running -> completed | failed; pending -> failed when no snapshot can be built.
+# pending -> running -> completed | failed; pending -> failed when no snapshot or index can be built.
 _NEXT: dict[str, frozenset[str]] = {
     "pending": frozenset({"running", "failed"}),
     "running": frozenset({"completed", "failed"}),
@@ -42,7 +46,7 @@ class AnalysisAttempt(BaseModel):
     attempt_id: UUID
     project_id: UUID
     trace_id: str
-    mode: Literal["direct"] = "direct"  # bounded read-only mode is out of the MVP (C1)
+    mode: AttemptMode = "direct"  # "bounded_read_only" is the agent loop (`engine_agent.py`)
     status: AttemptStatus = "pending"
     outcome: Outcome | None = None  # set when completed
     failure_code: FailureCode | None = None  # set when failed
@@ -51,6 +55,7 @@ class AnalysisAttempt(BaseModel):
     failure_detail: str = ""
 
     # The exact evidence sent to the provider. Fixed once the attempt is running.
+    # Direct mode only: the agent loop has no snapshot, its evidence is the ledger.
     snapshot_json: str | None = None
     snapshot_hash: str | None = None
 
@@ -63,6 +68,12 @@ class AnalysisAttempt(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     latency_ms: int | None = None
+
+    # Agent loop counters (`loop.LoopResult`); left at their defaults in direct mode.
+    turns: int = 0  # model calls that returned, the forced submit included
+    tool_calls: int = 0  # reader tool calls that ran, errors and duplicates included
+    forced_submit: bool = False
+    forced_reason: str | None = None  # a `loop.ForcedReason`
 
     candidate_count: int = 0  # findings the model proposed, before grounding
     findings: tuple[GroundedFinding, ...] = ()
@@ -125,7 +136,7 @@ class InMemoryAttemptStore:
             raise IllegalTransition("identity fields cannot change")
         if current.status == "running" and any(getattr(attempt, name) != getattr(current, name) for name in _SNAPSHOT):
             raise IllegalTransition("the snapshot is fixed once the attempt is running")
-        if attempt.status == "running" and attempt.snapshot_json is None:
+        if attempt.status == "running" and attempt.mode == "direct" and attempt.snapshot_json is None:
             raise IllegalTransition("a running attempt needs its snapshot")
         if attempt.status == "failed" and (attempt.findings or attempt.failure_code is None):
             raise IllegalTransition("a failed attempt has a failure code and no findings")
