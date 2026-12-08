@@ -8,6 +8,8 @@ empty and unused (proposal C12).
     snapshot.py   bounded input snapshot (§3)
     trace_index.py  read-only index: lookups, paged span list, plain-text search
     triage.py     bounded overview of a trace of any size: flagged spans and a collapsed skeleton
+    tools.py      read-only tools over the index: schemas, handlers, result cap, dedup
+    ledger.py     what the tools returned: spans seen and exact texts, for grounding
     schema.py     structured output of the model (§5)
     provider.py   provider port and the scripted stub (§7)
     attempts.py   analysis attempt record and store port
