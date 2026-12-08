@@ -105,6 +105,7 @@ jobs:
           tests/integration/test_investigator_scenarios.py
           tests/integration/test_investigator_agent_scenarios.py
           tests/integration/test_bedrock_smoke.py
+          tests/integration/test_investigator_smoke.py
       - name: Backend unit tests (ClickHouse, Kafka and PostgreSQL tests required, not skipped)
         working-directory: backend
         env:

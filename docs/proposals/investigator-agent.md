@@ -1,4 +1,4 @@
-# Agentic Investigator — Design Spec (v1.4, 2026-12-08)
+# Agentic Investigator — Design Spec (v1.5, 2026-12-08)
 
 Status: **implemented on feat/investigator (PRs #40–#44); Bedrock adapter pending**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
 
@@ -6,6 +6,7 @@ Changelog: v1.1 (2026-12-07 late) — open questions §17 decided: Anthropic API
 v1.2 (2026-12-08) — §6.2: `context_exceeded` fails the attempt with code `context_exceeded`, with no forced submit (user decision 2026-12-08); §5.2: tool results name their fields as evidence does (`input_payload`, `output_payload`, `error_payload`).
 v1.3 (2026-12-08) — Status line; §11 rewritten to match the migration as built (`0002_create_investigations`): extra columns, Unix-ns timestamps, `queued` for a pending attempt, adjustments in `investigation_rejections`, what is not stored, ledger text only for a completed attempt; new failure code `interrupted` set by a startup sweep, not counted by the daily caps.
 v1.4 (2026-12-08) — D3 reversed (user decision 2026-12-08): the v1 adapter is **Bedrock Converse** (§10.2); the Anthropic Messages adapter (§10.3) is deferred. This supersedes v1.1's "Anthropic API default (Bedrock adapter deferred)". Changed with it: the D3 row, the module table in §2, §10.2 and §10.3, row 6 of the PR plan, §17 item 1.
+v1.5 (2026-12-08) — §10.2 and §10.4 as built (`bedrock_converse.py`, `warmup.py`): the model comes from `INVESTIGATOR_MODEL_ID` (default `us.anthropic.claude-haiku-5-5`), not `BEDROCK_MODEL_ID`; `AWS_REGION` defaults to `us-east-1`; stop-reason and error tables; warm-up details. No live call has been made.
 
 ---
 
@@ -69,7 +70,8 @@ POST /investigations ─► Investigator.run(project_id, trace_id)
 | `ledger.py` | new | Append-only record of tool results with hashes; lookup for grounding |
 | `loop.py` | new | Agent loop: turns, budgets, stop reasons, forced submit |
 | `provider.py` | changed | Neutral chat/tool types + `ToolLoopProvider` protocol; `ScriptedProvider` scripts tool calls |
-| `bedrock_converse.py` | new (pending) | Converse adapter (§10.2) |
+| `bedrock_converse.py` | new | Converse adapter (§10.2) |
+| `warmup.py` | new | Schema warm-up and the gate investigations wait at (§10.4) |
 | `anthropic_messages.py` | deferred | Anthropic API adapter (§10.3) |
 | `schema.py` | changed | Add `contradicts_reference` claim, `ReferenceRef`; strict-compatible schema |
 | `grounding.py` | changed | R1/R6 against ledger; new R12; priority caps |
@@ -251,15 +253,16 @@ ToolLoopProvider.step(system, messages, tools, tool_choice: auto|{name}, max_tok
 ```
 Errors raise `ProviderError(kind)` with the existing kinds; provider text is never stored. `ScriptedProvider` implements the same protocol and replays scripted tool calls for tests.
 
-### 10.2 Bedrock Converse adapter (v1, pending)
-The v1 adapter (`bedrock_converse.py`). Not built yet: until the module exists, `INVESTIGATOR_PROVIDER=bedrock` in agent mode answers 503 "provider not configured".
+### 10.2 Bedrock Converse adapter (v1)
+The v1 adapter: `BedrockToolLoopProvider` in `bedrock_converse.py`, chosen by `INVESTIGATOR_PROVIDER=bedrock` in agent mode. Tested with a fake client only; no live call has been made yet.
 - `toolConfig.tools[].toolSpec{name, description, inputSchema.json, strict}`; `toolChoice` = `{auto:{}}` or `{tool:{name}}` (no `none`); `toolConfig` re-sent on every call.
 - Tool results: `toolResult{toolUseId, content:[{json}], status: success|error}` — json only.
-- Map all nine `stopReason` values to the neutral set.
-- `cachePoint` after system and after the overview; read `cacheReadInputTokens`/`cacheWriteInputTokens`.
-- Read timeout ≥ 120 s; first-use grammar compilation can take ~90 s (warm-up required).
-- Env: `INVESTIGATOR_PROVIDER=bedrock|scripted`, `BEDROCK_MODEL_ID`, `AWS_REGION`, `AWS_BEARER_TOKEN_BEDROCK` (read by boto3, never by our code): the variables the single-call `bedrock_provider.py` already uses.
-- Smoke script: one tool-use call with `strict` and a forced `submit_findings`; prints stop reason, usage and latency only.
+- `stopReason`: `end_turn`, `tool_use`, `max_tokens` unchanged; `guardrail_intervened`, `content_filtered` → `refused`; `model_context_window_exceeded` → `context_exceeded`; `malformed_model_output`, `malformed_tool_use`, `stop_sequence` and any other value → `malformed`.
+- Errors → `ProviderError` kind: throttling → `rate_limited`; model, read or connect timeout → `timeout`; `ServiceUnavailable`, `InternalServer`, lost connection → `unavailable` (these three are retried once by the loop); access denied, bad or missing credentials → `auth`; validation, model not ready, not found, anything else → `bad_response`. Only the kind and the AWS error code leave the adapter.
+- `cachePoint` after the system text and after the overview (the first block of the first message); read `cacheReadInputTokens`/`cacheWriteInputTokens`.
+- Read timeout 120 s, no SDK retries; first-use grammar compilation can take ~90 s (warm-up, §10.4). The loop keeps its own deadline.
+- Env: `INVESTIGATOR_PROVIDER=bedrock|scripted`; `INVESTIGATOR_MODEL_ID`, default `us.anthropic.claude-haiku-5-5` (the US inference profile on the AWS Bedrock model card for Claude Haiku 5.5, read 2026-12-08); `AWS_REGION`, default `us-east-1`; credentials from `AWS_BEARER_TOKEN_BEDROCK` or the default AWS chain, read by boto3, never by our code. `BEDROCK_MODEL_ID` belongs to the single-call `bedrock_provider.py` only.
+- Smoke script `scripts/investigator_smoke.py`: one bare Converse call with `strict` and a forced `submit_findings` (stop reason, usage, latency), then a warm-up and one full `AgentInvestigator` run on a TOOL-03 fixture without a database (outcome, grounding codes, turns, tool calls, tokens, latency). It prints no prompt, payload or provider text.
 - Before the first live call: confirm that the account's credits cover the chosen model. Anthropic models on Bedrock are billed through AWS Marketplace, so AWS promotional credits may not cover them.
 
 ### 10.3 Anthropic Messages adapter (deferred)
@@ -272,6 +275,8 @@ Design kept for later; not built in v1.
 
 ### 10.4 Schema warm-up
 Strict schemas may add first-request latency while the provider compiles them. On API start and every 12 h: one tiny call with the full tool set and `tool_choice=submit_findings`; log latency and `cold=true/false`. An attempt started while warm-up runs waits for it (not counted against its 90 s).
+
+As built (`warmup.py`): `warm_up(provider)` sends the loop's system text, all six tools, a one-line message and `max_tokens` 16; any answer counts, and a failure is logged by error kind and fails nothing. `cold` is a latency of 10 s or more (a rule of thumb: the provider does not report a compile). `WarmUpGate` runs it on a daemon thread, started from the API lifespan only when `INVESTIGATOR_PROVIDER=bedrock` in agent mode, so startup does not wait. The worker thread of an investigation waits at the gate (at most 150 s) before `AgentInvestigator.run`; the attempt stays `queued` meanwhile.
 
 ---
 
