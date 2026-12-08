@@ -419,5 +419,72 @@ class SearchTests(unittest.TestCase):
             index.list_spans(cursor=cursor)
 
 
+class PageLimitTests(unittest.TestCase):
+    """`limit` makes a smaller page; the cursor then starts right after it."""
+
+    def setUp(self):
+        self.index = index_of(span(ROOT, operation_type="run"), *[span(10 + i, ROOT, start=1 + i) for i in range(7)])
+
+    def test_list_spans_with_a_limit(self):
+        first = self.index.list_spans(limit=3)
+        self.assertEqual([row.span_id for row in first.rows], list(self.index.order[:3]))
+        self.assertEqual(first.total, 8)
+        rest = self.index.list_spans(cursor=first.next_cursor)
+        self.assertEqual([row.span_id for row in rest.rows], list(self.index.order[3:]))
+        self.assertIsNone(rest.next_cursor)
+        self.assertIsNone(self.index.list_spans(limit=8).next_cursor)
+
+    def test_children_page(self):
+        children = self.index.children(sid(ROOT))
+        seen, cursor, pages = [], None, 0
+        while True:
+            page = self.index.children_page(sid(ROOT), cursor, limit=3)
+            self.assertEqual(page.total, 7)
+            seen.extend(row.span_id for row in page.rows)
+            cursor, pages = page.next_cursor, pages + 1
+            if cursor is None:
+                break
+        self.assertEqual((seen, pages), (list(children), 3))
+        whole = self.index.children_page(sid(ROOT))
+        self.assertEqual(([row.span_id for row in whole.rows], whole.next_cursor), (list(children), None))
+        leaf = self.index.children_page(sid(10))
+        self.assertEqual((leaf.rows, leaf.next_cursor, leaf.total), ((), None, 0))
+        with self.assertRaises(KeyError):
+            self.index.children_page("f" * 16)
+
+    def test_a_children_cursor_belongs_to_one_span_and_one_kind_of_read(self):
+        cursor = self.index.children_page(sid(ROOT), limit=2).next_cursor
+        with self.assertRaises(InvalidCursor):
+            self.index.children_page(sid(10), cursor)
+        with self.assertRaises(InvalidCursor):
+            self.index.list_spans(cursor=cursor)
+        with self.assertRaises(InvalidCursor):
+            self.index.children_page(sid(ROOT), self.index.list_spans(limit=2).next_cursor)
+
+    def test_search_with_a_limit_and_the_snippet_offset(self):
+        payload = "-".join(f"{'.' * 200}hit{i}" for i in range(5))
+        index = index_of(span(ROOT, operation_type="run", **captured(output=payload)))
+        first = index.search("hit", limit=2)
+        rest = index.search("hit", cursor=first.next_cursor)
+        matches = first.matches + rest.matches
+        self.assertEqual((len(first.matches), len(rest.matches), rest.next_cursor), (2, 3, None))
+        self.assertEqual([m.match_offset for m in matches], [200 + i * 205 for i in range(5)])
+        for match in matches:
+            self.assertEqual(match.snippet_offset, match.match_offset - 120)
+            self.assertEqual(match.snippet, payload[match.snippet_offset: match.snippet_offset + len(match.snippet)])
+        self.assertEqual(index_of(span(ROOT, **captured(output="a hit"))).search("hit").matches[0].snippet_offset, 0)
+
+    def test_a_limit_outside_the_page_size_is_refused(self):
+        for limit in (0, -1, 51, True, 2.0, None):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    self.index.list_spans(limit=limit)
+                with self.assertRaises(ValueError):
+                    self.index.children_page(sid(ROOT), limit=limit)
+        for limit in (0, 21):
+            with self.assertRaises(ValueError):
+                self.index.search("span", limit=limit)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,7 @@ Rules that hold for every answer:
 - search is a case-insensitive plain substring match. The text is never
   compiled as a pattern.
 
-Not here: tool schemas, the budget ledger, the loop.
+Not here: tool schemas and result capping (`tools.py`), the evidence ledger (`ledger.py`), the loop.
 """
 
 from __future__ import annotations
@@ -88,6 +88,7 @@ class SearchMatch:
     field: str
     match_offset: int  # characters from the start of the stored field
     snippet: str  # the match with up to SNIPPET_RADIUS characters on each side
+    snippet_offset: int = 0  # where the snippet starts in the stored field
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,13 @@ def _status(value: StatusCode | str | None) -> StatusCode | None:
         return StatusCode(value)
     except ValueError:
         raise ValueError(f"status must be one of {[code.value for code in StatusCode]}") from None
+
+
+def _limit(limit: int, page_size: int) -> int:
+    """A page holds 1 to `page_size` items."""
+    if type(limit) is not int or not 1 <= limit <= page_size:
+        raise ValueError(f"limit must be between 1 and {page_size}")
+    return limit
 
 
 class TraceIndex:
@@ -260,8 +268,9 @@ class TraceIndex:
         status: StatusCode | str | None = None,
         name_contains: str | None = None,
         cursor: str | None = None,
+        limit: int = LIST_PAGE_SIZE,
     ) -> SpanPage:
-        """At most LIST_PAGE_SIZE spans in tree pre-order that pass every given filter.
+        """At most `limit` spans in tree pre-order that pass every given filter.
 
         `status` matches the span's status as `status()` gives it; `name_contains`
         is a case-insensitive substring of the span name. A cursor only continues
@@ -282,16 +291,28 @@ class TraceIndex:
         ]
         position = self._structure.position
         rest = [span_id for span_id in matching if position[span_id] > after]
-        page = rest[:LIST_PAGE_SIZE]
-        more = len(rest) > LIST_PAGE_SIZE
+        page = rest[: _limit(limit, LIST_PAGE_SIZE)]
         return SpanPage(
             rows=tuple(self.row(span_id) for span_id in page),
-            next_cursor=self._cursor("list", query, p=position[page[-1]]) if more else None,
+            next_cursor=self._cursor("list", query, p=position[page[-1]]) if len(rest) > len(page) else None,
             total=len(matching),
         )
 
-    def search(self, text: str, cursor: str | None = None) -> SearchPage:
-        """At most SEARCH_PAGE_SIZE occurrences of `text` in payloads and status descriptions.
+    def children_page(self, span_id: str, cursor: str | None = None, limit: int = LIST_PAGE_SIZE) -> SpanPage:
+        """At most `limit` children of a span, ordered by (started_at, span_id)."""
+        children = self._children[span_id]
+        query = _fingerprint("children", span_id)
+        start = self._resume(cursor, "children", query)["p"] if cursor else 0
+        page = children[start: start + _limit(limit, LIST_PAGE_SIZE)]
+        end = start + len(page)
+        return SpanPage(
+            rows=tuple(self.row(child) for child in page),
+            next_cursor=self._cursor("children", query, p=end) if page and end < len(children) else None,
+            total=len(children),
+        )
+
+    def search(self, text: str, cursor: str | None = None, limit: int = SEARCH_PAGE_SIZE) -> SearchPage:
+        """At most `limit` occurrences of `text` in payloads and status descriptions.
 
         Case-insensitive plain substring; occurrences in one field do not overlap.
         Order: spans in tree pre-order, versions primary first, fields as in
@@ -300,6 +321,7 @@ class TraceIndex:
         if not isinstance(text, str) or not text:
             raise ValueError("search text must be a non-empty string")
         needle = _fold(text)
+        limit = _limit(limit, SEARCH_PAGE_SIZE)
         query = _fingerprint("search", needle)
         start = (0, 0, 0, 0)
         if cursor:
@@ -321,7 +343,7 @@ class TraceIndex:
                     haystack = _fold(value)
                     offset = start[3] if here == start[:3] else 0
                     while (found := haystack.find(needle, offset)) >= 0:
-                        if len(matches) == SEARCH_PAGE_SIZE:
+                        if len(matches) == limit:
                             next_cursor = self._cursor(
                                 "search", query, p=position, v=version_index, f=field_index, o=found
                             )
@@ -333,6 +355,7 @@ class TraceIndex:
                                 field=field,
                                 match_offset=found,
                                 snippet=value[max(0, found - SNIPPET_RADIUS): found + len(needle) + SNIPPET_RADIUS],
+                                snippet_offset=max(0, found - SNIPPET_RADIUS),
                             )
                         )
                         offset = found + len(needle)
@@ -349,7 +372,7 @@ class TraceIndex:
             raise InvalidCursor("cursor belongs to a different trace or a different read")
         if fields.get("q") != query:
             raise InvalidCursor("cursor belongs to a different query")
-        places = ("p",) if kind == "list" else ("p", "v", "f", "o")
+        places = ("p", "v", "f", "o") if kind == "search" else ("p",)
         if any(type(fields.get(name)) is not int or fields[name] < 0 for name in places):
             raise InvalidCursor("cursor could not be read")
         return fields
