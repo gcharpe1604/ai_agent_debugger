@@ -8,14 +8,16 @@ it, so "what was stored" is compared with "what the engine produced".
 Skipped without PostgreSQL unless POSTGRES_REQUIRED=1 (tests/postgres/harness.py).
 """
 
+import asyncio
 import hashlib
+import time
 import unittest
 from uuid import uuid4
 
 from sqlalchemy.exc import IntegrityError
 
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
-from agent_debugger_api.investigator.attempt_store_pg import PostgresAttemptStore
+from agent_debugger_api.investigator.attempt_store_pg import PostgresAttemptStore, fail_interrupted
 from agent_debugger_api.investigator.attempts import (
     AnalysisAttempt,
     AttemptStore,
@@ -378,6 +380,85 @@ class ScopeTests(StoreCase):
         self.assertEqual(self.store.count_created_since(0, PROJECT_B), 0)  # another project: not this store's to count
         self.assertEqual((self.store.count_created_since(0), self.other.count_created_since(0)), (3, 3))
         self.assertEqual(self.store.count_created_since(now), 2)
+
+    def test_interrupted_attempts_are_not_counted_for_the_user_or_for_everyone(self):
+        now = self.attempt.created_at
+        mine, theirs = attempt_record(created_at=now), attempt_record(project_id=PROJECT_B, created_at=now)
+        self.store.create(mine)
+        self.other.create(theirs)
+        failed = attempt_record(created_at=now)  # failed for another reason: still counted
+        self.store.create(failed)
+        self.store.update(failed.model_copy(update={"status": "failed", "failure_code": "provider_error", "finished_at": now}))
+        before = (self.store.count_created_since(0, PROJECT_A), self.other.count_created_since(0, PROJECT_B), self.store.count_created_since(0))
+        self.assertEqual(before, (3, 1, 4))
+        self.assertEqual(asyncio.run(fail_interrupted(self.sessions)), 2)
+        after = (self.store.count_created_since(0, PROJECT_A), self.other.count_created_since(0, PROJECT_B), self.store.count_created_since(0))
+        self.assertEqual(after, (2, 0, 2))  # the completed one and the provider_error one
+
+
+class StartupSweepTests(StoreCase):
+    """`fail_interrupted`: what the API runs once when it starts."""
+
+    ROW = "SELECT status, failure_code, finished_at FROM investigation_attempts WHERE id = :id"
+
+    def open_attempts(self):
+        queued = attempt_record()
+        running = attempt_record(project_id=PROJECT_B)  # another user's: the sweep is for every user
+        self.store.create(queued)
+        self.other.create(running)
+        self.other.update(running.model_copy(update={"status": "running", "started_at": 2_000}))
+        return queued, running
+
+    def test_queued_and_running_attempts_become_failed_interrupted(self):
+        queued, running = self.open_attempts()
+        self.assertEqual({row[0] for row in self.sql("SELECT status FROM investigation_attempts")}, {"queued", "running"})
+        self.assertEqual(asyncio.run(fail_interrupted(self.sessions, now_ns=9_000)), 2)
+        for attempt in (queued, running):
+            self.assertEqual(self.sql(self.ROW, id=attempt.attempt_id), [("failed", "interrupted", 9_000)])
+        read = self.other.get(running.attempt_id)
+        self.assertEqual(
+            (read.status, read.failure_code, read.outcome, read.started_at, read.finished_at, read.findings),
+            ("failed", "interrupted", None, 2_000, 9_000, ()),
+        )
+        self.assertEqual(self.other.steps(running.attempt_id), [])
+
+    def test_finished_attempts_are_left_as_they_are(self):
+        completed = self.investigate(script(GROUNDED, UNSEEN))  # a kept finding and a rejected one
+        failed = self.investigate([ProviderError("auth", "x")])
+        self.assertEqual((completed.status, failed.status, failed.failure_code), ("completed", "failed", "provider_error"))
+        # As stored (a row does not keep provider_calls), so the comparison is with the read before the sweep.
+        stored = [self.store.get(completed.attempt_id), self.store.get(failed.attempt_id), self.store.steps(completed.attempt_id)]
+        self.open_attempts()
+        self.assertEqual(asyncio.run(fail_interrupted(self.sessions, now_ns=9_000)), 2)
+        self.assertEqual(
+            [self.store.get(completed.attempt_id), self.store.get(failed.attempt_id), self.store.steps(completed.attempt_id)],
+            stored,
+        )
+        for table in TABLES:  # the completed attempt keeps its children
+            self.assertGreater(self.count(table), 0, table)
+
+    def test_a_second_sweep_finds_nothing_and_changes_nothing(self):
+        queued, _ = self.open_attempts()
+        asyncio.run(fail_interrupted(self.sessions, now_ns=9_000))
+        self.assertEqual(asyncio.run(fail_interrupted(self.sessions, now_ns=10_000)), 0)
+        self.assertEqual(self.sql(self.ROW, id=queued.attempt_id), [("failed", "interrupted", 9_000)])
+
+    def test_with_no_attempts_the_count_is_0(self):
+        self.assertEqual(asyncio.run(fail_interrupted(self.sessions)), 0)
+
+    def test_finished_at_is_the_time_of_the_sweep(self):
+        queued, _ = self.open_attempts()
+        before = time.time_ns()
+        asyncio.run(fail_interrupted(self.sessions))
+        ((_, _, finished_at),) = self.sql(self.ROW, id=queued.attempt_id)
+        self.assertTrue(before <= finished_at <= time.time_ns())
+
+    def test_an_interrupted_attempt_cannot_be_completed_afterwards(self):
+        queued, _ = self.open_attempts()
+        asyncio.run(fail_interrupted(self.sessions, now_ns=9_000))
+        with self.assertRaises(IllegalTransition):
+            self.store.update(queued.model_copy(update={"status": "running", "started_at": 9_500}))
+        self.assertEqual(self.sql(self.ROW, id=queued.attempt_id), [("failed", "interrupted", 9_000)])
 
 
 class CascadeTests(StoreCase):

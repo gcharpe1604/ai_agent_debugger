@@ -24,6 +24,7 @@ const FAILURES = {
   input_too_large: () => 'The trace is too large to investigate. Nothing was sent to the model.',
   trace_not_found: () => 'The trace was not found in durable storage.',
   internal_error: () => 'The investigator failed unexpectedly. No findings were stored.',
+  interrupted: () => 'Stopped because the server restarted — run it again.',
 }
 // A refused request (429), by its reason.
 const REFUSALS = {

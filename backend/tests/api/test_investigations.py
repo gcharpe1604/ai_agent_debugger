@@ -392,6 +392,16 @@ class RefusalTests(RouteCase):
             self.assertEqual(self.investigate()["status"], "completed")
             self.refused("user_daily_limit", limit=1)
 
+    def test_an_attempt_interrupted_by_a_restart_does_not_count(self):
+        now = time.time_ns()
+        for project in (DEFAULT_PROJECT_ID, PROJECT_B):
+            stopped = _attempt(project, now)
+            self.attempts.create(stopped)
+            self.attempts.update(stopped.model_copy(update={"status": "failed", "failure_code": "interrupted", "finished_at": now}))
+        with mock.patch.dict(os.environ, {"INVESTIGATOR_DAILY_USER_LIMIT": "1", "INVESTIGATOR_DAILY_GLOBAL_LIMIT": "1"}):
+            self.assertEqual(self.investigate()["status"], "completed")  # neither limit was used up
+            self.refused("user_daily_limit", limit=1)
+
     def test_the_defaults_are_20_per_user_and_200_for_everyone(self):
         now = time.time_ns()
         for _ in range(20):

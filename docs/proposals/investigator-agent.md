@@ -1,9 +1,10 @@
-# Agentic Investigator — Design Spec (v1.2, 2026-12-08)
+# Agentic Investigator — Design Spec (v1.3, 2026-12-08)
 
-Status: **proposed, not built**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
+Status: **implemented on feat/investigator (PRs #40–#44); Bedrock adapter pending**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
 
 Changelog: v1.1 (2026-12-07 late) — open questions §17 decided: Anthropic API default (Bedrock adapter deferred), no single-call fallback, no compaction in v1 (hard context ceiling instead), daily caps 20/user and 200/global, ledger retention tied to the attempt.
 v1.2 (2026-12-08) — §6.2: `context_exceeded` fails the attempt with code `context_exceeded`, with no forced submit (user decision 2026-12-08); §5.2: tool results name their fields as evidence does (`input_payload`, `output_payload`, `error_payload`).
+v1.3 (2026-12-08) — Status line; §11 rewritten to match the migration as built (`0002_create_investigations`): extra columns, Unix-ns timestamps, `queued` for a pending attempt, adjustments in `investigation_rejections`, what is not stored, ledger text only for a completed attempt; new failure code `interrupted` set by a startup sweep, not counted by the daily caps.
 
 ---
 
@@ -273,32 +274,52 @@ Strict schemas may add first-request latency while the provider compiles them. O
 
 ## 11. Persistence (PostgreSQL, Alembic migration)
 
+As built: migration `0002_create_investigations`, tables in `db/models.py`, store `investigator/attempt_store_pg.py`.
+
 ```
 investigation_attempts(
-  id uuid pk, user_id fk, project_id uuid, trace_id text,
-  status text,             -- queued|running|completed|failed
+  id uuid pk, user_id uuid fk users on delete cascade, project_id uuid, trace_id text,
+  status text,             -- queued|running|completed|failed (check constraint)
   outcome text null,       -- findings|no_issue_found|insufficient_evidence
   failure_code text null, failure_detail text null,
   provider text, model_id text, prompt_version text,
-  turns int, tool_calls int, input_tokens int, output_tokens int,
-  cache_read_tokens int, cache_write_tokens int, latency_ms int,
-  forced_submit bool, grammar_cold bool,
-  created_at, started_at, finished_at)
+  turns int default 0, tool_calls int default 0,
+  input_tokens int null, output_tokens int null,
+  cache_read_tokens int null, cache_write_tokens int null, latency_ms int null,
+  forced_submit bool default false,
+  forced_reason text null,          -- why the submit was forced (§6.2)
+  limitations jsonb default '[]',   -- attempt-level limitations
+  grammar_cold bool null,           -- always NULL: schema warm-up (§10.4) is not built
+  created_at bigint, started_at bigint null, finished_at bigint null,   -- Unix ns
+  index(user_id, created_at), index(created_at), index(project_id, trace_id, created_at))
 investigation_steps(
   attempt_id fk on delete cascade, step_no int, kind text,   -- model_turn|tool_call
   tool text null, args_json jsonb null, stop_reason text null,
   result_chars int null, is_error bool, latency_ms int, pk(attempt_id, step_no))
 investigation_ledger(
   attempt_id fk on delete cascade, step_no int, call_id text, span_id text null, chunk_id uuid null,
-  field text, offset_start int, offset_end int, text text, sha256 text, content_hash text null)
+  field text, offset_start int, offset_end int, text text, sha256 text, content_hash text null,
+  key text null,                    -- attribute key, for field = attribute
+  event_index int null,             -- for field = event
+  index(attempt_id))
 investigation_findings(
-  attempt_id fk on delete cascade, idx int, category, claim_type, priority, suspicious_span_id,
-  explanation, evidence jsonb, reference_evidence jsonb, relations jsonb, limitations jsonb)
-investigation_rejections(attempt_id fk on delete cascade, candidate_idx int, code text)
+  attempt_id fk on delete cascade, idx int, category text, claim_type text, priority text,
+  suspicious_span_id text null, explanation text,
+  evidence jsonb, reference_evidence jsonb, relations jsonb, limitations jsonb, pk(attempt_id, idx))
+investigation_rejections(
+  attempt_id fk on delete cascade, candidate_idx int, code text, pk(attempt_id, candidate_idx, code))
 ```
-- Every query filters by `user_id`/`project_id` from the session.
+- Every query filters by `user_id`/`project_id` from the session. Two statements do not, and each returns only a number: the global count for the daily cap and the startup sweep below.
 - Ledger text may contain user payloads: same access rules as spans; never exposed in API responses except quotes already in findings.
-- Daily caps (D12) are counted from `investigation_attempts.created_at`.
+- **Timestamps** are Unix nanoseconds (`bigint`), as in the attempt record in code.
+- **Status:** the code's `pending` is stored as `queued`.
+- **`investigation_rejections`** holds every grounding report entry of the attempt: rejection codes and adjustment codes (`clamped_*`). Whether the candidate was kept is not stored; it follows from the code (`grounding.keeps_candidate`).
+- **Not stored:** `provider_calls` (reads back 0; `turns` is stored), `provider_region`, and the snapshot fields of the single-call path. `grammar_cold` stays NULL until warm-up (§10.4) exists.
+- **Ledger text** is written only with a completed attempt, in the same transaction as its findings. A failed attempt keeps its step log and no ledger rows.
+- Each evidence and relation item in the `jsonb` columns also carries the cited span's name, so the API can return it without reading the trace again.
+- PostgreSQL cannot store U+0000 in `text` or `jsonb`; the store writes U+FFFD in its place.
+- **Startup sweep:** when the API starts, one `UPDATE` sets every `queued` or `running` attempt to `failed` with `failure_code = 'interrupted'` and `finished_at = now`, and logs the count. An attempt runs in a worker thread of the API process, so one still open at startup was cut off by the stop of the process before it. This is correct only with a single API process (as is the one-at-a-time semaphore of §12).
+- Daily caps (D12) are counted from `investigation_attempts.created_at`. Attempts with `failure_code = 'interrupted'` are not counted.
 
 ---
 

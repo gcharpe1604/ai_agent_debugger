@@ -18,6 +18,8 @@ POST is refused with 429 and `detail.reason`:
     global_daily_limit  INVESTIGATOR_DAILY_GLOBAL_LIMIT (default 200) attempts were
                         started by everyone in the last 24 hours
 A refused request creates no attempt. Failed attempts count: they may have cost a model call.
+The exception is an attempt that failed `interrupted` (a server restart stopped it; set at
+API startup, see main.py): it does not count.
 
 INVESTIGATOR_MODE=agent (default) runs the tool loop and keeps attempts in
 PostgreSQL. `single` runs the one-call path (`engine.Investigator`) before it

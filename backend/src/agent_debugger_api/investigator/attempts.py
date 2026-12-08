@@ -28,7 +28,10 @@ FailureCode = Literal[
     # Agent loop only (`investigator-agent.md` §6):
     "provider_refused",  # the model refused a turn
     "context_exceeded",  # the provider rejected the request as too long; no forced submit follows
+    # Set by the API's startup sweep, never by an engine (`attempt_store_pg.fail_interrupted`):
+    "interrupted",  # still queued or running when the API process started again
 ]
+INTERRUPTED = "interrupted"
 AttemptMode = Literal["direct", "bounded_read_only"]  # `analysis-engine.md` §4: one call, or the tool loop
 
 # pending -> running -> completed | failed; pending -> failed when no snapshot or index can be built.
@@ -142,7 +145,10 @@ class AttemptStore(Protocol):
         ...
 
     def count_created_since(self, since_ns: int, project_id: UUID | None = None) -> int:
-        """Attempts with created_at >= since_ns, of one project or (None) of every project. For the daily caps."""
+        """Attempts with created_at >= since_ns, of one project or (None) of every project. For the daily caps.
+
+        An attempt that failed `interrupted` is not counted: a server restart stopped it, not its user.
+        """
         ...
 
 
@@ -200,7 +206,9 @@ class InMemoryAttemptStore:
         return sum(
             1
             for attempt in self._attempts.values()
-            if attempt.created_at >= since_ns and (project_id is None or attempt.project_id == project_id)
+            if attempt.created_at >= since_ns
+            and attempt.failure_code != INTERRUPTED
+            and (project_id is None or attempt.project_id == project_id)
         )
 
     def list_for_trace(self, project_id: UUID, trace_id: str) -> list[AnalysisAttempt]:

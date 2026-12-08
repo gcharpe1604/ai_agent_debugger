@@ -7,8 +7,8 @@ A store is bound to one user and that user's project. Every statement on
 `investigation_attempts` carries `user_id = ... AND project_id = ...`, and the
 child tables are reached only through an attempt that passed it, so another
 user's attempt is not found: the same answer as for one that does not exist.
-The one read without that filter is the global count for the daily cap, which
-returns a number and nothing else.
+Two statements run without that filter and return a number and nothing else:
+the global count for the daily cap, and the startup sweep (`fail_interrupted`).
 
 Synchronous, like the port: the engine runs in a worker thread and the routes
 call it through the thread pool. Each call opens its own connection (NullPool)
@@ -27,6 +27,7 @@ in a span name or in model output cannot fail the last write of an attempt.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from functools import lru_cache
 from typing import Any, TypeVar
@@ -43,7 +44,7 @@ from ..db.models import (
     investigation_rejections,
     investigation_steps,
 )
-from .attempts import AnalysisAttempt, IllegalTransition, check_new, check_update
+from .attempts import INTERRUPTED, AnalysisAttempt, IllegalTransition, check_new, check_update
 from .grounding import REPORT_CODES, GroundedFinding, GroundingReportEntry, keeps_candidate
 from .ledger import LedgerText
 from .loop import StepRecord
@@ -66,6 +67,29 @@ def default_sessions() -> async_sessionmaker[AsyncSession]:
     from ..config import get_settings
 
     return async_sessionmaker(create_async_engine(get_settings().database_url, poolclass=NullPool), expire_on_commit=False)
+
+
+async def fail_interrupted(
+    sessions: async_sessionmaker[AsyncSession] | None = None, now_ns: int | None = None
+) -> int:
+    """Mark every queued or running attempt failed with code `interrupted`; returns how many.
+
+    For API startup. An attempt runs in a worker thread of the API process, so one that is
+    still open when a process starts was cut off by the stop of the process before it and
+    will never finish. One UPDATE, every user's rows.
+
+    Correct only with a single API process: a second one starting would fail the attempts
+    the first is still running. The one-at-a-time semaphore has the same limit.
+    """
+    sessions = sessions or default_sessions()
+    async with sessions() as session:
+        async with session.begin():
+            result = await session.execute(
+                update(A)
+                .where(A.c.status.in_(("queued", "running")))
+                .values(status="failed", failure_code=INTERRUPTED, finished_at=now_ns or time.time_ns())
+            )
+            return result.rowcount
 
 
 def _clean(value: Any) -> Any:
@@ -400,10 +424,14 @@ class PostgresAttemptStore:
         return self._run(work)
 
     def count_created_since(self, since_ns: int, project_id: UUID | None = None) -> int:
-        """`project_id` None counts every user's attempts: the global daily cap. A number only."""
+        """`project_id` None counts every user's attempts: the global daily cap. A number only.
+
+        Interrupted attempts are left out (NULL-safe: most rows have no failure code).
+        """
         if project_id is not None and project_id != self._project_id:
             return 0
-        scope = A.c.created_at >= since_ns if project_id is None else and_(A.c.created_at >= since_ns, self._mine())
+        counted = and_(A.c.created_at >= since_ns, A.c.failure_code.is_distinct_from(INTERRUPTED))
+        scope = counted if project_id is None else and_(counted, self._mine())
 
         async def work(session: AsyncSession) -> int:
             return await session.scalar(select(func.count()).select_from(A).where(scope)) or 0

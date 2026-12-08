@@ -7,6 +7,7 @@ scripted provider plays the model; no model is called.
 """
 
 import os
+import time
 from unittest import mock
 
 from fastapi import Depends
@@ -24,6 +25,7 @@ from agent_debugger_api.auth.deps import current_user
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
 from agent_debugger_api.db.deps import get_db
 from agent_debugger_api.db.models import User
+from agent_debugger_api.investigator import attempt_store_pg
 from agent_debugger_api.investigator.attempt_store_pg import PostgresAttemptStore
 from agent_debugger_api.investigator.provider import ScriptedToolLoopProvider
 from agent_debugger_api.main import app
@@ -37,6 +39,7 @@ from tests.investigator.factories import (
     output_dict,
     sid,
 )
+from tests.investigator.test_attempt_store_pg import attempt_record
 from tests.investigator.test_engine_agent import fetch
 from tests.investigator.test_loop import submit, turn
 from tests.postgres.harness import PostgresTestCase
@@ -203,6 +206,35 @@ class InvestigationAuthorizationTests(PostgresTestCase):
             self.provider = ScriptedToolLoopProvider(script())
             self.investigate(self.owner)
             self.assertEqual(self.owner.post(BASE).json()["detail"]["reason"], "user_daily_limit")
+
+    def test_a_restart_fails_open_attempts_and_they_do_not_count_against_the_caps(self):
+        store = PostgresAttemptStore(self.owner_id, self.owner_project, self.sessions)
+        queued = attempt_record(project_id=self.owner_project, created_at=time.time_ns())
+        running = attempt_record(project_id=self.owner_project, created_at=time.time_ns())
+        for attempt in (queued, running):
+            store.create(attempt)
+        store.update(running.model_copy(update={"status": "running", "started_at": time.time_ns()}))
+        self.assertEqual(self.owner.get(f"{ATTEMPTS}/{running.attempt_id}").json()["status"], "running")
+        # The app starts again: its startup runs the sweep on the database.
+        with (
+            mock.patch.object(attempt_store_pg, "default_sessions", lambda: self.sessions),
+            self.assertLogs("agent_debugger_api.main", "WARNING") as logs,
+        ):
+            with TestClient(app):
+                pass
+        self.assertEqual([record.getMessage() for record in logs.records],
+                         ["investigation startup sweep: 2 interrupted attempt(s) marked failed"])
+        for attempt in (queued, running):
+            body = self.owner.get(f"{ATTEMPTS}/{attempt.attempt_id}").json()
+            self.assertEqual((body["status"], body["failure_code"], body["outcome"], body["findings"]),
+                             ("failed", "interrupted", None, []))
+            self.assertIsNotNone(body["finished_at"])
+        self.assertEqual(self.owner.get(BASE + "/latest").json()["failure_code"], "interrupted")
+        with mock.patch.dict(os.environ, {"INVESTIGATOR_DAILY_USER_LIMIT": "1", "INVESTIGATOR_DAILY_GLOBAL_LIMIT": "1"}):
+            self.investigate(self.owner)  # the two interrupted attempts used up neither limit
+            refused = self.owner.post(BASE)
+            self.assertEqual((refused.status_code, refused.json()["detail"]["reason"]), (429, "user_daily_limit"))
+        self.assertEqual(self.attempts_in_database(), 3)
 
     def test_deleting_the_account_deletes_its_attempts(self):
         self.investigate(self.owner)

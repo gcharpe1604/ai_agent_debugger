@@ -204,6 +204,7 @@ describe('durable investigation adapter', () => {
     ['input_too_large', 'spans=100001,max=100000', 'The trace is too large to investigate. Nothing was sent to the model.'],
     ['trace_not_found', '', 'The trace was not found in durable storage.'],
     ['internal_error', 'persist_failed', 'The investigator failed unexpectedly. No findings were stored.'],
+    ['interrupted', '', 'Stopped because the server restarted — run it again.'],
     ['a_code_from_a_newer_server', '', 'The investigator failed unexpectedly. No findings were stored.'],
   ])('shows a failed attempt (%s %s) in plain words', async (code, detail, message) => {
     const { investigationRepository } = await connected(fetcher({ latest: ok(failedAttempt(code, detail)) }))
@@ -455,6 +456,22 @@ describe('investigation control: polling, failure, retry, steps', () => {
   it('offers Retry for a latest attempt that had already failed', async () => {
     mount(fetcher({ latest: ok(failedAttempt('context_exceeded')) }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/read more than the model can hold at once/)
+    expect(screen.getByRole('button', { name: 'Retry' }).disabled).toBe(false)
+  })
+
+  it('says an attempt was stopped by a server restart and offers Retry', async () => {
+    const fetch = fetcher({ latest: ok(failedAttempt('interrupted')), result: agentAttempt() })
+    const user = mount(fetch)
+    expect((await screen.findByRole('alert')).textContent).toBe('Investigation failed. Stopped because the server restarted — run it again. Trace data remains available.')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(count(fetch, INV, 'POST')).toBe(1))
+  })
+
+  it('stops polling with the restart message when the attempt it waits for was interrupted', async () => {
+    const fetch = fetcher({ polls: [running], result: failedAttempt('interrupted') })
+    const user = mount(fetch)
+    await user.click(await screen.findByRole('button', { name: 'Investigate' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Stopped because the server restarted/)
     expect(screen.getByRole('button', { name: 'Retry' }).disabled).toBe(false)
   })
 

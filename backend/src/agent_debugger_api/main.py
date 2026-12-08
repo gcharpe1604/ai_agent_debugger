@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -10,11 +12,38 @@ from agent_debugger_api.api.routes.auth import validation_error
 from agent_debugger_api.auth.settings import SESSION_COOKIE, SESSION_MAX_AGE_S, get_auth_settings
 from agent_debugger_api.ingest.kafka_publisher import KafkaSpanPublisher
 from agent_debugger_api.ingest.settings import get_ingest_settings
+from agent_debugger_api.investigator import attempt_store_pg
 from agent_debugger_api.traces.read_store import LazyReadStore
+
+
+logger = logging.getLogger(__name__)
+SWEEP_TIMEOUT_S = 10
+
+
+async def fail_interrupted_investigations() -> int | None:
+    """Startup: investigations the last process left queued or running become failed `interrupted`.
+
+    Never stops the app from starting: without a reachable, migrated database the sweep is
+    skipped with a warning (None), and the investigation routes answer 503 on their own.
+    """
+    try:
+        count = await asyncio.wait_for(attempt_store_pg.fail_interrupted(), SWEEP_TIMEOUT_S)
+    except Exception as error:  # no DATABASE_URL, no server, no table, timeout
+        # The type only: an error message can carry connection settings.
+        logger.warning("investigation startup sweep skipped: %s", type(error).__name__)
+        return None
+    # WARNING when something was cut off, so it shows under uvicorn's default log level.
+    logger.log(
+        logging.WARNING if count else logging.INFO,
+        "investigation startup sweep: %d interrupted attempt(s) marked failed",
+        count,
+    )
+    return count
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await fail_interrupted_investigations()
     yield
     # The producer connects lazily on the first durable batch; close it if it did.
     await app.state.span_publisher.close()
