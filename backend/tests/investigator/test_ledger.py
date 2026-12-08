@@ -208,8 +208,8 @@ class QuoteTests(unittest.TestCase):
             [(text.offset_start, text.offset_end) for text in ledger.texts(sid(ROOT), "output_payload")],
             [(0, 3_000), (3_000, len(payload))],
         )
-        # One returned text at a time: a quote across the two slices is not found.
-        self.assertFalse(ledger.quote_found(sid(ROOT), "output_payload", "FIRSTSLICEB"))
+        # The two slices are contiguous, so a quote across their boundary is found.
+        self.assertTrue(ledger.quote_found(sid(ROOT), "output_payload", "FIRSTSLICEB"))
 
     def test_nfc_quotes_match_decomposed_payloads_and_the_other_way_round(self):
         decomposed, composed = "résumé sent", "résumé sent"
@@ -265,6 +265,155 @@ class QuoteTests(unittest.TestCase):
             {text.content_hash for text in ledger.texts(span_id, "output_payload")}, set(hashes.values())
         )
         self.assertEqual(len(ledger.texts(span_id, "output_payload", content_hash="0" * 12)), 0)
+
+
+class AdjacentSliceTests(unittest.TestCase):
+    """A quote across slices returned by separate calls: found only when the slices are contiguous."""
+
+    FIELD = "output_payload"
+
+    def payload(self):
+        # 9,000 characters; markers sit on the page boundaries at 3,000 and 6,000.
+        return "a" * 2_995 + "LEFT|RIGHT" + "b" * 2_991 + "MID|DLE" + "c" * 2_997
+
+    def ctx(self, payload=None):
+        return context(span(ROOT, operation_type="run", **captured(output=payload or self.payload())))
+
+    def found(self, ctx, quote, **more):
+        return ctx.ledger.quote_found(sid(ROOT), self.FIELD, quote, **more)
+
+    def test_a_quote_across_two_adjacent_pages_is_found(self):
+        ctx = self.ctx()
+        self.assertEqual(self.payload()[2_995:3_005], "LEFT|RIGHT")
+        get_span(ctx, ROOT, "output")
+        self.assertFalse(self.found(ctx, "LEFT|RIGHT"))
+        get_span(ctx, ROOT, "output", offset=3_000)
+        self.assertTrue(self.found(ctx, "LEFT|RIGHT"))
+        self.assertTrue(self.found(ctx, "aaLEFT|RIGHTbb"))
+        self.assertFalse(self.found(ctx, "LEFT|RIGHTa"))
+        self.assertFalse(self.found(ctx, "MID|DLE"))  # the third page is still unread
+        get_span(ctx, ROOT, "output", offset=6_000)
+        self.assertTrue(self.found(ctx, "MID|DLE"))
+        self.assertTrue(self.found(ctx, self.payload()[2_990:6_010]))  # across all three
+        self.assertTrue(self.found(ctx, self.payload()))
+        # The stored texts are still the three slices.
+        self.assertEqual(
+            [(t.offset_start, t.offset_end) for t in ctx.ledger.texts(sid(ROOT), self.FIELD)],
+            [(0, 3_000), (3_000, 6_000), (6_000, 9_000)],
+        )
+
+    def test_the_order_of_the_calls_does_not_matter(self):
+        ctx = self.ctx()
+        for offset in (6_000, 0, 3_000):
+            get_span(ctx, ROOT, "output", offset=offset)
+        self.assertTrue(self.found(ctx, self.payload()[2_990:6_010]))
+
+    def test_a_quote_across_a_page_that_was_never_fetched_is_not_found(self):
+        ctx = self.ctx()
+        payload = self.payload()
+        get_span(ctx, ROOT, "output")
+        get_span(ctx, ROOT, "output", offset=6_000)
+        self.assertTrue(self.found(ctx, "aaLEFT"))
+        self.assertTrue(self.found(ctx, "DLEcc"))
+        self.assertFalse(self.found(ctx, "LEFT|RIGHT"))
+        self.assertFalse(self.found(ctx, "MID|DLE"))
+        # Text from both read pages with the unread middle left out is not a quote of the payload.
+        self.assertFalse(self.found(ctx, payload[2_990:3_000] + payload[6_000:6_010]))
+        self.assertFalse(self.found(ctx, payload[2_990:6_010]))
+
+    def test_a_gap_of_one_character_does_not_join(self):
+        ledger = Ledger()
+        for call_no, (offset, text) in enumerate(((0, "abcde"), (6, "ghijk")), start=1):
+            ledger.record(call_no, "get_span", {}, self.result(offset, text))
+        self.assertFalse(ledger.quote_found("a" * 16, self.FIELD, "deg"))
+        self.assertFalse(ledger.quote_found("a" * 16, self.FIELD, "defg"))
+        ledger.record(3, "get_span", {}, self.result(5, "f"))
+        self.assertTrue(ledger.quote_found("a" * 16, self.FIELD, "defg"))
+        self.assertTrue(ledger.quote_found("a" * 16, self.FIELD, "abcdefghijk"))
+
+    def result(self, offset, text, content_hash=None):
+        return {
+            "span_id": "a" * 16,
+            "versions": [
+                {"content_hash": content_hash, self.FIELD: {"state": "captured", "untrusted_payload": text, "offset": offset}}
+            ],
+        }
+
+    def test_overlapping_pages_are_found_and_not_joined(self):
+        ctx = self.ctx()
+        payload = self.payload()
+        for offset in (None, 1_500, None, 1_500):  # each fetched twice; the repeats are duplicate calls
+            self.assertFalse(get_span(ctx, ROOT, "output", offset=offset).is_error)
+        self.assertEqual(
+            [(t.offset_start, t.offset_end) for t in ctx.ledger.texts(sid(ROOT), self.FIELD)],
+            [(0, 3_000), (1_500, 4_500)],
+        )
+        self.assertTrue(self.found(ctx, "LEFT|RIGHT"))  # inside the second page
+        self.assertTrue(self.found(ctx, payload[1_400:1_600]))  # inside the first
+        # Overlapping slices are not glued end to start: that text is not in the payload.
+        self.assertFalse(self.found(ctx, payload[2_990:3_000] + payload[1_500:1_510]))
+        # 0 to 4,500 was all read, but only as two overlapping slices: a quote needing both is not found.
+        self.assertFalse(self.found(ctx, payload[1_400:3_100]))
+
+    def test_the_same_slice_recorded_twice_is_one_slice(self):
+        ledger = Ledger()
+        ledger.record(1, "get_span", {}, self.result(0, "abc"))
+        ledger.record(2, "get_span", {}, self.result(0, "abc"))
+        ledger.record(3, "get_span", {}, self.result(3, "def"))
+        self.assertTrue(ledger.quote_found("a" * 16, self.FIELD, "cd"))
+        self.assertFalse(ledger.quote_found("a" * 16, self.FIELD, "abcabc"))
+
+    def test_slices_of_different_lengths_join_as_far_as_they_reach(self):
+        ledger = Ledger()
+        for call_no, (offset, text) in enumerate(((0, "ab"), (2, "cdef"), (2, "c"), (3, "defgh"), (8, "ij")), start=1):
+            ledger.record(call_no, "get_span", {}, self.result(offset, text))
+        self.assertTrue(ledger.quote_found("a" * 16, self.FIELD, "abcdefghij"))
+        self.assertFalse(ledger.quote_found("a" * 16, self.FIELD, "ghijk"))
+
+    def test_a_crlf_cut_by_the_page_boundary_is_one_line_ending(self):
+        payload = "x" * 2_994 + "first" + "\r\n" + "second" + "y" * 100
+        self.assertEqual((payload[2_999], payload[3_000]), ("\r", "\n"))
+        ctx = self.ctx(payload)
+        get_span(ctx, ROOT, "output")
+        get_span(ctx, ROOT, "output", offset=3_000)
+        left, right = ctx.ledger.texts(sid(ROOT), self.FIELD)
+        self.assertTrue(left.raw.endswith("first\r") and right.raw.startswith("\nsecond"))
+        self.assertEqual((left.offset_end, right.offset_start), (3_000, 3_000))
+        for quote in ("first\nsecond", "first\r\nsecond", "first\rsecond"):
+            with self.subTest(quote=quote):
+                self.assertTrue(self.found(ctx, quote))
+        self.assertFalse(self.found(ctx, "first\n\nsecond"))  # joined before normalizing: one line ending, not two
+        self.assertFalse(self.found(ctx, "firstsecond"))
+
+    def test_a_combining_mark_cut_from_its_letter_by_the_boundary(self):
+        payload = "x" * 2_996 + "cafe" + "\u0301" + " ouvert"
+        self.assertEqual(payload[3_000], "\u0301")
+        ctx = self.ctx(payload)
+        get_span(ctx, ROOT, "output")
+        get_span(ctx, ROOT, "output", offset=3_000)
+        self.assertTrue(self.found(ctx, "caf\u00e9 ouvert"))
+        self.assertTrue(self.found(ctx, "cafe\u0301 ouvert"))
+
+    def test_versions_fields_and_spans_are_never_joined_with_each_other(self):
+        ledger = Ledger()
+        ledger.record(1, "get_span", {}, self.result(0, "abc", content_hash="1" * 12))
+        ledger.record(2, "get_span", {}, self.result(3, "def", content_hash="2" * 12))
+        self.assertFalse(ledger.quote_found("a" * 16, self.FIELD, "cd"))
+        self.assertFalse(ledger.quote_found("a" * 16, self.FIELD, "cd", content_hash="1" * 12))
+        ledger.record(3, "get_span", {}, self.result(3, "dxx", content_hash="1" * 12))
+        self.assertTrue(ledger.quote_found("a" * 16, self.FIELD, "cdx", content_hash="1" * 12))
+        self.assertTrue(ledger.quote_found("a" * 16, self.FIELD, "cdx"))
+        self.assertFalse(ledger.quote_found("a" * 16, self.FIELD, "cdx", content_hash="2" * 12))
+        self.assertFalse(ledger.quote_found("a" * 16, "input_payload", "cdx"))
+        self.assertFalse(ledger.quote_found("b" * 16, self.FIELD, "cdx"))
+
+    def test_a_search_snippet_joins_a_page_that_starts_where_it_ends(self):
+        payload = "p" * 100 + "NEEDLE" + "q" * 120 + "TAIL" + "r" * 50
+        ctx = self.ctx(payload)
+        run_tool(ctx, "search_trace", {"text": "needle", "cursor": None})  # snippet is 0 to 226
+        self.assertFalse(self.found(ctx, "qqTAIL"))
+        get_span(ctx, ROOT, "output", offset=226)
+        self.assertTrue(self.found(ctx, "NEEDLE" + "q" * 120 + "TAIL"))
 
 
 class DirectRecordTests(unittest.TestCase):

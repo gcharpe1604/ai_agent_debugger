@@ -23,6 +23,11 @@ are 0 and the length of the stored text.
 Text is normalized (`NORMALIZATION`) before it is hashed and before a quote is
 matched: Unicode NFC, then "\\r\\n" and "\\r" become "\\n".
 
+A quote may run across slices that were returned separately, when their offset
+ranges are contiguous: the raw slices are joined first and normalized after,
+so a "\\r\\n" cut in two by a page boundary is still one line ending. A gap
+between two slices is text nobody read, so nothing is joined across it.
+
 Pure and in memory. Nothing here reads the trace.
 """
 
@@ -59,6 +64,7 @@ class LedgerText:
     offset_end: int
     text: str  # normalized
     sha256: str  # of `text`
+    raw: str = ""  # as returned, before normalization; offset_end - offset_start characters
 
 
 @dataclass(frozen=True)
@@ -124,6 +130,7 @@ class Ledger:
                     offset_end=offset + len(text),
                     text=normalized,
                     sha256=hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+                    raw=text,
                 )
             )
 
@@ -218,12 +225,46 @@ class Ledger:
         event_index: int | None = None,
         content_hash: str | None = None,
     ) -> bool:
-        """True when the normalized quote is a substring of one text returned for that field.
+        """True when the normalized quote is in one returned text, or in a run of contiguous ones.
 
-        One text: a quote that runs across two separately returned slices is
-        not found, even when the slices are adjacent.
+        A run is texts of one span version and field whose raw offset ranges
+        follow each other exactly (one ends where the next starts). Slices that
+        overlap or leave a gap are not joined.
         """
         if not isinstance(quote, str) or quote == "":
             return False
         needle = normalize(quote)
-        return any(needle in text.text for text in self.texts(span_id, field, key, event_index, content_hash))
+        texts = self.texts(span_id, field, key, event_index, content_hash)
+        if any(needle in text.text for text in texts):
+            return True
+        groups: dict[tuple, list[LedgerText]] = {}
+        for text in texts:
+            groups.setdefault((text.content_hash, text.key, text.event_index), []).append(text)
+        return any(needle in normalize(run) for group in groups.values() for run in _runs(group))
+
+
+def _runs(texts: list[LedgerText]) -> list[str]:
+    """The raw text of every run of two or more contiguous slices, each as far as it reaches.
+
+    All slices are cut from one stored value, so the text between two offsets
+    is the same whichever slices cover it; a run is then fixed by where it
+    starts and the furthest offset reachable from there.
+    """
+    starting_at: dict[int, list[LedgerText]] = {}
+    for text in texts:
+        if text.offset_end > text.offset_start:
+            starting_at.setdefault(text.offset_start, []).append(text)
+    runs = []
+    for start in sorted(starting_at):
+        reached = {start: ""}  # offset -> raw text from `start` up to it
+        pending = [start]
+        while pending:
+            offset = pending.pop()
+            for text in starting_at.get(offset, ()):
+                if text.offset_end not in reached:
+                    reached[text.offset_end] = reached[offset] + text.raw
+                    pending.append(text.offset_end)
+        furthest = max(reached)
+        if any(start < offset < furthest for offset in reached):  # more than one slice
+            runs.append(reached[furthest])
+    return runs
