@@ -632,6 +632,49 @@ class ToolCallTests(LoopCase):
         self.assertIsNone(result.steps[1].args)
 
 
+class StepRecordTests(LoopCase):
+    """What a step record carries so a store can tie ledger text to the call that returned it."""
+
+    def test_a_tool_step_has_the_providers_call_id_and_its_ledger_call_number(self):
+        result = self.run_script(turn(get_span("a", RESERVE)), turn(get_span("b", PLAN)), submit(call_id="done"))
+        self.assertEqual(
+            [(step.kind, step.tool, step.call_id, step.call_no) for step in result.steps],
+            [
+                ("model", None, None, None),
+                ("tool", "get_span", "a", 1),
+                ("model", None, None, None),
+                ("tool", "get_span", "b", 2),
+                ("model", None, None, None),
+                ("submit", "submit_findings", "done", None),
+            ],
+        )
+        numbers = {step.call_no for step in result.steps if step.call_no is not None}
+        self.assertEqual({entry.call_no for entry in self.ctx.ledger.entries}, numbers)
+
+    def test_a_failed_and_a_duplicate_call_are_numbered_and_a_call_past_the_budget_is_not(self):
+        result = self.run_script(
+            turn(
+                get_span("a", RESERVE),
+                get_span("b", RESERVE),  # duplicate: counted, not recorded again
+                call("c", "get_span", span_id=MISSING, fields=["status"], offset=None),  # error
+                get_span("d", PLAN),  # past the budget: not run
+            ),
+            submit(),
+            budgets=Budgets(max_tool_calls=3),
+        )
+        tools = [step for step in result.steps if step.kind == "tool"]
+        self.assertEqual(
+            [(step.call_id, step.call_no, step.is_error) for step in tools],
+            [("a", 1, False), ("b", 2, False), ("c", 3, True), ("d", None, True)],
+        )
+        self.assertEqual({entry.call_no for entry in self.ctx.ledger.entries}, {1})
+
+    def test_the_forced_submit_step_has_its_call_id(self):
+        result = self.run_script(said(), said(), submit(call_id="forced"))
+        self.assertTrue(result.forced_submit)
+        self.assertEqual([(s.kind, s.call_id, s.call_no) for s in result.steps if s.kind == "submit"], [("submit", "forced", None)])
+
+
 class ScriptedProviderTests(unittest.TestCase):
     def test_it_is_a_tool_loop_provider(self):
         self.assertIsInstance(ScriptedToolLoopProvider([]), ToolLoopProvider)

@@ -56,7 +56,8 @@ class DurableApp:
         self._listener = socket.socket()
         self._listener.bind(("127.0.0.1", 0))
         self.endpoint = f"http://127.0.0.1:{self._listener.getsockname()[1]}/api/v1/traces"
-        self._server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+        # lifespan off: the app's startup sweep writes to the database of DATABASE_URL; this viewer must not.
+        self._server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="off"))
         self._thread = threading.Thread(
             target=self._server.run, kwargs={"sockets": [self._listener]}, daemon=True
         )

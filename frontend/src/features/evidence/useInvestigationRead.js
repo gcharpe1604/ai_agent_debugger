@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 // A tagged, cancelled read: no stale result can cross attempt/source boundaries.
 function useRead(repository, method, args) {
@@ -13,7 +13,8 @@ function useRead(repository, method, args) {
     )
     return () => { current = false; controller.abort() }
   }, [repository, method, serialized, key])
-  return { data: response?.key === key ? response.data : null, busy: response?.key !== key, error: response?.key === key ? response.error : null, retry: () => setRevision(n => n + 1) }
+  const retry = useCallback(() => setRevision(n => n + 1), [])  // stable: effects may depend on it
+  return { data: response?.key === key ? response.data : null, busy: response?.key !== key, error: response?.key === key ? response.error : null, retry }
 }
 export function useInvestigationRead(repository, projectId, runId) { return useRead(repository, 'readInvestigation', { projectId, runId }) }
 export function useEvidenceRead(repository, projectId, runId, attemptId, citationId) { return useRead(repository, 'readSource', { projectId, runId, attemptId, citationId }) }

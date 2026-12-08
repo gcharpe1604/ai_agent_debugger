@@ -629,6 +629,24 @@ class GroundTests(unittest.TestCase):
             self.assertEqual(result.outcome, "no_issue_found")
             self.assertEqual(result.limitations, ("Checked every step.",))
 
+    def test_insufficient_evidence_on_a_metadata_only_snapshot_carries_the_payload_limitation(self):
+        metadata_only = tool_snapshot(payloads=False)
+        with self.subTest("the model abstained"):
+            result = grounding.ground(metadata_only, output(verdict="insufficient_evidence", limitations=("Nothing to read.",)))
+            self.assertEqual((result.outcome, result.limitations), ("insufficient_evidence", ("Nothing to read.", PAYLOAD_LIMITATION)))
+        with self.subTest("every candidate was rejected"):
+            result = grounding.ground(metadata_only, output(fabricated()))
+            self.assertEqual((result.outcome, result.limitations), ("insufficient_evidence", (PAYLOAD_LIMITATION,)))
+        with self.subTest("the model already wrote the sentence: it is not repeated"):
+            result = grounding.ground(metadata_only, output(verdict="insufficient_evidence", limitations=(PAYLOAD_LIMITATION,)))
+            self.assertEqual(result.limitations, (PAYLOAD_LIMITATION,))
+        with self.subTest("a kept finding: no payload limitation"):
+            result = grounding.ground(metadata_only, output(finding()))
+            self.assertEqual((result.outcome, result.limitations), ("findings", ()))
+        with self.subTest("payloads captured: no payload limitation"):
+            result = grounding.ground(tool_snapshot(), output(verdict="insufficient_evidence", limitations=("Unclear.",)))
+            self.assertEqual((result.outcome, result.limitations), ("insufficient_evidence", ("Unclear.",)))
+
     def test_37_grounding_is_pure(self):
         snapshot = tool_snapshot()
         model_output = output(
@@ -680,6 +698,46 @@ def cited_snapshot():
 def cited(snapshot, number: int, field: str, **more) -> str | None:
     rendered = snapshot.versions(sid(number))[0]
     return grounding.cited_value(rendered, EvidenceRef.model_validate(evidence(number, field, **more)))
+
+
+class ReportCodeTests(unittest.TestCase):
+    """`REPORT_CODES` and `keeps_candidate`: what a store needs to rebuild a report from its codes."""
+
+    def test_every_code_is_listed_once_rejections_first(self):
+        from typing import get_args
+
+        rejections, adjustments = get_args(grounding.RejectionCode), get_args(grounding.AdjustmentCode)
+        self.assertEqual(grounding.REPORT_CODES, (*rejections, *adjustments))
+        self.assertEqual(len(set(grounding.REPORT_CODES)), len(grounding.REPORT_CODES))
+        self.assertEqual(
+            adjustments,
+            ("clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "duplicate", "clamped_claim_priority"),
+        )
+
+    def test_only_an_adjustment_other_than_duplicate_keeps_the_candidate(self):
+        kept = {code for code in grounding.REPORT_CODES if grounding.keeps_candidate(code)}
+        self.assertEqual(kept, {"clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "clamped_claim_priority"})
+        self.assertFalse(grounding.keeps_candidate("not_a_code"))
+
+    def test_a_report_is_in_candidate_order_and_within_a_candidate_in_code_order(self):
+        retries = snapshot_of(*retry_trace("ERROR", "OK"))
+        first = finding(category="tool_failure", suspicious_span_id=sid(PAY_1), evidence=[evidence(PAY_1)])
+        second = finding(category="timeout", suspicious_span_id=sid(PAY_1), evidence=[evidence(PAY_1)])
+        result = grounding.ground(retries, output(fabricated(), first, second, fabricated()))
+        self.assertEqual(
+            [(entry.candidate_index, entry.code, entry.kept) for entry in result.report],
+            [
+                (0, "unknown_span", False),
+                (1, "clamped_recovered_retry", True),
+                (2, "clamped_recovered_retry", True),  # A1 before A4
+                (2, "duplicate", False),
+                (3, "unknown_span", False),
+            ],
+        )
+        order = [(entry.candidate_index, grounding.REPORT_CODES.index(entry.code)) for entry in result.report]
+        self.assertEqual(order, sorted(order))
+        for entry in result.report:
+            self.assertEqual(entry.kept, grounding.keeps_candidate(entry.code))
 
 
 class CitedValueTests(unittest.TestCase):

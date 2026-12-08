@@ -126,6 +126,11 @@ class GroundingFuzzTests(unittest.TestCase):
                     self.assertFalse(kept & set(rejected_indexes))
                     for entry in rejected:
                         self.assertIn(entry.code, REJECTION_CODES | {"duplicate"})
+                    # The PostgreSQL store keeps the code only and rebuilds the rest from these two.
+                    for entry in result.report:
+                        self.assertEqual(entry.kept, grounding.keeps_candidate(entry.code))
+                    order = [(e.candidate_index, grounding.REPORT_CODES.index(e.code)) for e in result.report]
+                    self.assertEqual(order, sorted(set(order)))
 
                     rendered = {span.span_id for span in snapshot.spans}
                     for finding in result.findings:

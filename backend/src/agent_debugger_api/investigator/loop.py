@@ -91,6 +91,8 @@ class StepRecord:
     is_error: bool = False
     latency_ms: int = 0
     usage: Usage | None = None  # of a model turn
+    call_id: str | None = None  # of a tool or submit call, as the provider named it
+    call_no: int | None = None  # of a tool call that ran: its number in the ledger (`LedgerText.call_no`)
 
 
 @dataclass(frozen=True)
@@ -198,8 +200,9 @@ class _Run:
         results: list[ToolResultBlock] = []
         for call in calls:
             if call.name == SUBMIT_FINDINGS:
-                self.steps.append(StepRecord("submit", tool=SUBMIT_FINDINGS))
+                self.steps.append(StepRecord("submit", tool=SUBMIT_FINDINGS, call_id=call.call_id))
                 return call.args  # the loop ends here: calls after it are not run
+            call_no = None
             if self.tool_calls >= self.budgets.max_tool_calls:
                 content, is_error, latency = {"error": BUDGET_REACHED}, True, 0
             else:
@@ -207,6 +210,7 @@ class _Run:
                 result = run_tool(self.ctx, call.name, call.args)
                 latency = round((self.clock() - started) * 1000)
                 self.tool_calls += 1
+                call_no = self.ctx.tool_calls
                 content, is_error = result.content, result.is_error
             results.append(ToolResultBlock(call.call_id, content, is_error))
             self.steps.append(
@@ -217,6 +221,8 @@ class _Run:
                     result_chars=len(_dump(content)),
                     is_error=is_error,
                     latency_ms=latency,
+                    call_id=call.call_id,
+                    call_no=call_no,
                 )
             )
         self.messages.append(Message("assistant", response.blocks))
@@ -234,7 +240,7 @@ class _Run:
         if response.stop_reason == "tool_use":  # anything else may hold a call that was cut short
             for block in response.blocks:
                 if isinstance(block, ToolCall) and block.name == SUBMIT_FINDINGS and isinstance(block.args, dict):
-                    self.steps.append(StepRecord("submit", tool=SUBMIT_FINDINGS))
+                    self.steps.append(StepRecord("submit", tool=SUBMIT_FINDINGS, call_id=block.call_id))
                     return self.result(final_args=block.args)
         return self.result(failure="invalid_output")
 

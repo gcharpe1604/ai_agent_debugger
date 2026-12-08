@@ -58,7 +58,7 @@ async def _execute(url: str, sql: str) -> None:
 
 
 class PostgresTestCase(unittest.TestCase):
-    """`cls.database_url`, `cls.sessions` on a migrated scratch database; `users` emptied before each test."""
+    """`cls.database_url`, `cls.sessions` on a migrated scratch database; `users` and the tables that reference it emptied before each test."""
 
     database_url = ""
     sessions: async_sessionmaker[AsyncSession]
@@ -90,7 +90,7 @@ class PostgresTestCase(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.sql("TRUNCATE users")
+        self.sql("TRUNCATE users CASCADE")  # with the investigation tables that reference it
 
     def run_db(self, work):
         """`await work(session)` on a new session and event loop; returns its result."""

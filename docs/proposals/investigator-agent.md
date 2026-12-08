@@ -1,8 +1,11 @@
-# Agentic Investigator — Design Spec (v1.1, 2026-12-07)
+# Agentic Investigator — Design Spec (v1.4, 2026-12-08)
 
-Status: **proposed, not built**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
+Status: **implemented on feat/investigator (PRs #40–#44); Bedrock adapter pending**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
 
 Changelog: v1.1 (2026-12-07 late) — open questions §17 decided: Anthropic API default (Bedrock adapter deferred), no single-call fallback, no compaction in v1 (hard context ceiling instead), daily caps 20/user and 200/global, ledger retention tied to the attempt.
+v1.2 (2026-12-08) — §6.2: `context_exceeded` fails the attempt with code `context_exceeded`, with no forced submit (user decision 2026-12-08); §5.2: tool results name their fields as evidence does (`input_payload`, `output_payload`, `error_payload`).
+v1.3 (2026-12-08) — Status line; §11 rewritten to match the migration as built (`0002_create_investigations`): extra columns, Unix-ns timestamps, `queued` for a pending attempt, adjustments in `investigation_rejections`, what is not stored, ledger text only for a completed attempt; new failure code `interrupted` set by a startup sweep, not counted by the daily caps.
+v1.4 (2026-12-08) — D3 reversed (user decision 2026-12-08): the v1 adapter is **Bedrock Converse** (§10.2); the Anthropic Messages adapter (§10.3) is deferred. This supersedes v1.1's "Anthropic API default (Bedrock adapter deferred)". Changed with it: the D3 row, the module table in §2, §10.2 and §10.3, row 6 of the PR plan, §17 item 1.
 
 ---
 
@@ -28,7 +31,7 @@ Changelog: v1.1 (2026-12-07 late) — open questions §17 decided: Anthropic API
 |---|---|---|
 | D1 | Architecture | **Option B**: one model, bounded read-only tool loop, terminal `submit_findings` tool, deterministic grounding |
 | D2 | Model | **Claude Haiku 5.5**, model ID configurable; no other model hard-coded |
-| D3 | Provider backend | Neutral `ToolLoopProvider` interface. **v1 builds one adapter: Anthropic Messages API** (paid from existing Claude credits). Bedrock Converse adapter designed (§10.2) but **deferred** until AWS credits are confirmed to cover Anthropic models on Bedrock |
+| D3 | Provider backend | Neutral `ToolLoopProvider` interface. **v1 builds one adapter: Bedrock Converse** (§10.2; user decision 2026-12-08). Anthropic Messages adapter designed (§10.3) but **deferred**. Before the first live call: confirm that the AWS account's credits cover the chosen model |
 | D4 | Final output | **Strict tool** `submit_findings` (not `outputConfig.textFormat`) |
 | D5 | Budgets | 12 model turns, 20 tool calls, ~3K tokens per tool result, 90 s wall clock, **100K input-token ceiling per call** (tunables, validated by eval) |
 | D6 | Context management | **No compaction in v1.** Context is bounded by construction (§6.3); exceeding the ceiling forces submit |
@@ -66,8 +69,8 @@ POST /investigations ─► Investigator.run(project_id, trace_id)
 | `ledger.py` | new | Append-only record of tool results with hashes; lookup for grounding |
 | `loop.py` | new | Agent loop: turns, budgets, stop reasons, forced submit |
 | `provider.py` | changed | Neutral chat/tool types + `ToolLoopProvider` protocol; `ScriptedProvider` scripts tool calls |
-| `anthropic_messages.py` | new | Anthropic API adapter |
-| `bedrock_converse.py` | deferred | Converse adapter (§10.2) |
+| `bedrock_converse.py` | new (pending) | Converse adapter (§10.2) |
+| `anthropic_messages.py` | deferred | Anthropic API adapter (§10.3) |
 | `schema.py` | changed | Add `contradicts_reference` claim, `ReferenceRef`; strict-compatible schema |
 | `grounding.py` | changed | R1/R6 against ledger; new R12; priority caps |
 | `engine.py` | changed | Orchestrates §3 steps; keeps failure codes; single-call path removed after gate |
@@ -114,12 +117,14 @@ No payload text in the overview except flagged spans' `status_description` (≤2
 | Tool | Args (all `required`, nullable where optional) | Returns |
 |---|---|---|
 | `list_spans` | `operation_type: enum|null`, `status: OK|ERROR|UNSET|null`, `name_contains: str|null`, `cursor: str|null` | ≤50 rows: `span_id, parent_span_id, operation_type, span_name, status, attempt, duration_ms`; `next_cursor` |
-| `get_span` | `span_id`, `fields: [attributes, events, status, input, output, error]`, `offset: int|null` | Selected fields. Payload fields: `{state, untrusted_payload (≤ 3,000 chars from offset), full_length, offset, next_offset}` |
+| `get_span` | `span_id`, `fields: [attributes, events, status, input, output, error]`, `offset: int|null` | Selected fields, under the evidence names: `fields` value `input` returns `input_payload`, `output` returns `output_payload`, `error` returns `error_payload`. Payload fields: `{state, untrusted_payload (≤ 3,000 chars from offset), full_length, offset, next_offset}` |
 | `get_path` | `span_id` | Ancestors root→span: `span_id, operation_type, span_name, status` |
 | `get_children` | `span_id`, `cursor: str|null` | ≤50 child rows (same shape as `list_spans`), `next_cursor` |
-| `search_trace` | `text: str (3–200 chars)`, `cursor: str|null` | ≤20 matches: `span_id, field (input/output/error/status_description), match_offset, snippet (±120 chars)`; plain case-insensitive substring, never regex |
+| `search_trace` | `text: str (3–200 chars)`, `cursor: str|null` | ≤20 matches: `span_id, field (input_payload/output_payload/error_payload/status_description), match_offset, snippet (±120 chars)`; plain case-insensitive substring, never regex |
 | `search_reference` *(Phase 2)* | `query: str`, `cursor: str|null` | ≤5 chunks: `chunk_id, doc_id, title, version, effective_date, text (≤ 1,500 chars)` |
 | `submit_findings` | `InvestigatorOutput` (§7) | Terminal. Ends the loop. |
+
+Result field names are the evidence field names of the output schema (§7), so the model can cite a field exactly as a tool returned it.
 
 Tool descriptions say when to use each tool, give one example, and say what the result fields mean (Anthropic "writing tools for agents" guidance).
 
@@ -155,7 +160,7 @@ loop:
       else: force_submit(); break
     max_tokens | malformed:
       do NOT execute partial tool calls; force_submit(); break
-    context_exceeded: force_submit(); break
+    context_exceeded: fail("context_exceeded")   # no forced submit
     refused: fail("provider_refused")
 force_submit():
   append "Budget reached. Submit findings now from evidence already read.
@@ -165,6 +170,7 @@ force_submit():
 ```
 - **Turn** = one model call. 12 turns total: up to 11 exploring + 1 reserved for the forced submit.
 - Provider transient errors: retry the same call once (existing `TRANSIENT_KINDS`); the retry does not count as a turn.
+- `context_exceeded` fails the attempt with code `context_exceeded`, on an exploring turn and on the forced-submit turn alike. No forced submit follows: it would send the same context again.
 - If the forced submit itself fails (provider error, invalid output), the attempt fails with that code. No fallback path (D11); the UI offers "Retry".
 
 ### 6.3 Context bound (replaces compaction)
@@ -245,22 +251,24 @@ ToolLoopProvider.step(system, messages, tools, tool_choice: auto|{name}, max_tok
 ```
 Errors raise `ProviderError(kind)` with the existing kinds; provider text is never stored. `ScriptedProvider` implements the same protocol and replays scripted tool calls for tests.
 
-### 10.2 Bedrock Converse adapter (deferred)
-Design kept for later; not built in v1.
+### 10.2 Bedrock Converse adapter (v1, pending)
+The v1 adapter (`bedrock_converse.py`). Not built yet: until the module exists, `INVESTIGATOR_PROVIDER=bedrock` in agent mode answers 503 "provider not configured".
 - `toolConfig.tools[].toolSpec{name, description, inputSchema.json, strict}`; `toolChoice` = `{auto:{}}` or `{tool:{name}}` (no `none`); `toolConfig` re-sent on every call.
 - Tool results: `toolResult{toolUseId, content:[{json}], status: success|error}` — json only.
 - Map all nine `stopReason` values to the neutral set.
 - `cachePoint` after system and after the overview; read `cacheReadInputTokens`/`cacheWriteInputTokens`.
 - Read timeout ≥ 120 s; first-use grammar compilation can take ~90 s (warm-up required).
-- Build only after confirming AWS credits cover Anthropic models (billed via AWS Marketplace).
+- Env: `INVESTIGATOR_PROVIDER=bedrock|scripted`, `BEDROCK_MODEL_ID`, `AWS_REGION`, `AWS_BEARER_TOKEN_BEDROCK` (read by boto3, never by our code): the variables the single-call `bedrock_provider.py` already uses.
+- Smoke script: one tool-use call with `strict` and a forced `submit_findings`; prints stop reason, usage and latency only.
+- Before the first live call: confirm that the account's credits cover the chosen model. Anthropic models on Bedrock are billed through AWS Marketplace, so AWS promotional credits may not cover them.
 
-### 10.3 Anthropic Messages adapter (v1)
+### 10.3 Anthropic Messages adapter (deferred)
+Design kept for later; not built in v1.
 - Native `tools` (with `strict: true`), `tool_choice` `{type: auto}` / `{type: tool, name}`, `tool_result` blocks with `is_error`.
 - Map `stop_reason` (`end_turn`, `tool_use`, `max_tokens`, `refusal`, any other → `malformed`) to the neutral set.
 - `cache_control` on the two cut points (§6.1).
 - Server-side context editing exists on this API but is not used (D6).
-- Env: `INVESTIGATOR_PROVIDER=anthropic|scripted`, `ANTHROPIC_API_KEY`, `INVESTIGATOR_MODEL_ID=claude-haiku-5-5`.
-- Smoke script: one tool-use call with `strict: true` and a forced `submit_findings`; prints stop reason, usage and latency only.
+- Env, when built: `INVESTIGATOR_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`, `INVESTIGATOR_MODEL_ID=claude-haiku-5-5`.
 
 ### 10.4 Schema warm-up
 Strict schemas may add first-request latency while the provider compiles them. On API start and every 12 h: one tiny call with the full tool set and `tool_choice=submit_findings`; log latency and `cold=true/false`. An attempt started while warm-up runs waits for it (not counted against its 90 s).
@@ -269,32 +277,52 @@ Strict schemas may add first-request latency while the provider compiles them. O
 
 ## 11. Persistence (PostgreSQL, Alembic migration)
 
+As built: migration `0002_create_investigations`, tables in `db/models.py`, store `investigator/attempt_store_pg.py`.
+
 ```
 investigation_attempts(
-  id uuid pk, user_id fk, project_id uuid, trace_id text,
-  status text,             -- queued|running|completed|failed
+  id uuid pk, user_id uuid fk users on delete cascade, project_id uuid, trace_id text,
+  status text,             -- queued|running|completed|failed (check constraint)
   outcome text null,       -- findings|no_issue_found|insufficient_evidence
   failure_code text null, failure_detail text null,
   provider text, model_id text, prompt_version text,
-  turns int, tool_calls int, input_tokens int, output_tokens int,
-  cache_read_tokens int, cache_write_tokens int, latency_ms int,
-  forced_submit bool, grammar_cold bool,
-  created_at, started_at, finished_at)
+  turns int default 0, tool_calls int default 0,
+  input_tokens int null, output_tokens int null,
+  cache_read_tokens int null, cache_write_tokens int null, latency_ms int null,
+  forced_submit bool default false,
+  forced_reason text null,          -- why the submit was forced (§6.2)
+  limitations jsonb default '[]',   -- attempt-level limitations
+  grammar_cold bool null,           -- always NULL: schema warm-up (§10.4) is not built
+  created_at bigint, started_at bigint null, finished_at bigint null,   -- Unix ns
+  index(user_id, created_at), index(created_at), index(project_id, trace_id, created_at))
 investigation_steps(
   attempt_id fk on delete cascade, step_no int, kind text,   -- model_turn|tool_call
   tool text null, args_json jsonb null, stop_reason text null,
   result_chars int null, is_error bool, latency_ms int, pk(attempt_id, step_no))
 investigation_ledger(
   attempt_id fk on delete cascade, step_no int, call_id text, span_id text null, chunk_id uuid null,
-  field text, offset_start int, offset_end int, text text, sha256 text, content_hash text null)
+  field text, offset_start int, offset_end int, text text, sha256 text, content_hash text null,
+  key text null,                    -- attribute key, for field = attribute
+  event_index int null,             -- for field = event
+  index(attempt_id))
 investigation_findings(
-  attempt_id fk on delete cascade, idx int, category, claim_type, priority, suspicious_span_id,
-  explanation, evidence jsonb, reference_evidence jsonb, relations jsonb, limitations jsonb)
-investigation_rejections(attempt_id fk on delete cascade, candidate_idx int, code text)
+  attempt_id fk on delete cascade, idx int, category text, claim_type text, priority text,
+  suspicious_span_id text null, explanation text,
+  evidence jsonb, reference_evidence jsonb, relations jsonb, limitations jsonb, pk(attempt_id, idx))
+investigation_rejections(
+  attempt_id fk on delete cascade, candidate_idx int, code text, pk(attempt_id, candidate_idx, code))
 ```
-- Every query filters by `user_id`/`project_id` from the session.
+- Every query filters by `user_id`/`project_id` from the session. Two statements do not, and each returns only a number: the global count for the daily cap and the startup sweep below.
 - Ledger text may contain user payloads: same access rules as spans; never exposed in API responses except quotes already in findings.
-- Daily caps (D12) are counted from `investigation_attempts.created_at`.
+- **Timestamps** are Unix nanoseconds (`bigint`), as in the attempt record in code.
+- **Status:** the code's `pending` is stored as `queued`.
+- **`investigation_rejections`** holds every grounding report entry of the attempt: rejection codes and adjustment codes (`clamped_*`). Whether the candidate was kept is not stored; it follows from the code (`grounding.keeps_candidate`).
+- **Not stored:** `provider_calls` (reads back 0; `turns` is stored), `provider_region`, and the snapshot fields of the single-call path. `grammar_cold` stays NULL until warm-up (§10.4) exists.
+- **Ledger text** is written only with a completed attempt, in the same transaction as its findings. A failed attempt keeps its step log and no ledger rows.
+- Each evidence and relation item in the `jsonb` columns also carries the cited span's name, so the API can return it without reading the trace again.
+- PostgreSQL cannot store U+0000 in `text` or `jsonb`; the store writes U+FFFD in its place.
+- **Startup sweep:** when the API starts, one `UPDATE` sets every `queued` or `running` attempt to `failed` with `failure_code = 'interrupted'` and `finished_at = now`, and logs the count. An attempt runs in a worker thread of the API process, so one still open at startup was cut off by the stop of the process before it. This is correct only with a single API process (as is the one-at-a-time semaphore of §12).
+- Daily caps (D12) are counted from `investigation_attempts.created_at`. Attempts with `failure_code = 'interrupted'` are not counted.
 
 ---
 
@@ -369,7 +397,7 @@ investigation_rejections(attempt_id fk on delete cascade, candidate_idx int, cod
 | 3 | Neutral provider types, `ScriptedProvider` with tool calls, `loop.py` | budgets, every stop reason, forced submit, token ceiling, parallel calls |
 | 4 | Grounding vs ledger (R1 unseen, R6 ledger text, A5) | updated rule tests + E1–E4 with scripted model |
 | 5 | Postgres persistence + API + daily caps + step-log UI | migration, cascade delete, auth/404, caps, polling |
-| 6 | Anthropic adapter, warm-up, smoke script | adapter unit tests with a fake client; manual smoke |
+| 6 | Bedrock Converse adapter, warm-up, smoke script | adapter unit tests with a fake client; manual smoke |
 | 7 | Real-model eval run E1–E8; tune prompt/budgets; remove single-call path | eval report |
 | 8 (Phase 2) | References table, upload, FTS search tool, R12, E9–E10 | |
 
@@ -379,7 +407,7 @@ Sizing: PRs 0–7 ≈ 2.5 days; PR 8 ≈ 1.5 days.
 
 ## 17. Decisions on former open questions (2026-12-07)
 
-1. **Backend → Anthropic API (D3).** Billing is certain (existing Claude credits; at Haiku 5.5's price an investigation of ~75K tokens is a few cents, estimate). Anthropic models on Bedrock are billed through AWS Marketplace, so AWS promotional credits may not cover them, and Bedrock adds a ~90 s first-use grammar compile. Building one adapter instead of two also saves a PR. Bedrock stays designed and can be added behind the same interface.
+1. **Backend → Bedrock Converse (D3; user decision 2026-12-08, reversing the 2026-12-07 choice of the Anthropic API).** Still one adapter, behind the same interface; the Anthropic Messages adapter stays designed (§10.3) and can be added later. Two risks the earlier choice avoided now apply and are not resolved: Anthropic models on Bedrock are billed through AWS Marketplace, so AWS promotional credits may not cover them; and Bedrock adds a ~90 s first-use grammar compile, so the warm-up of §10.4 is required. Cost estimate unchanged: at Haiku 5.5's price an investigation of ~75K tokens is a few cents.
 2. **No single-call fallback (D11).** A fallback on `provider_error` would hit the same provider and fail the same way; a fallback on loop bugs hides bugs instead of exposing them. Two investigator paths would double the tests and the explanation burden. Failures show a clear code and a Retry button.
 3. **Caps 20/user/day, 200/day global (D12).** Signups are public; caps bound the worst-case spend (roughly a few dollars a day at the estimated per-run cost) while leaving room for real use and demos. Env-configurable.
 4. **Ledger retention = attempt lifetime (D8).** The ledger exists to justify an attempt's findings; it has no use without the attempt. Cascade delete keeps it simple and avoids holding payload copies longer than the run they came from.

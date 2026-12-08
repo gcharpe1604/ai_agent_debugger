@@ -327,11 +327,16 @@ class FailedToolTraceTests(AgentCase):
             ),
         )
 
-    def test_a_metadata_only_trace_gets_the_payload_limitation_with_no_issue_found(self):
+    def test_a_metadata_only_trace_gets_the_payload_limitation_when_no_finding_is_kept(self):
         self.traces = InMemoryTraceStore(content_hash)
         self.traces.insert_spans(failed_tool_trace(payloads=False))
         attempt = self.run_attempt(turn(fetch("g", RESERVE, ["status"])), submit(output_dict()))
         self.assertEqual((attempt.outcome, attempt.limitations), ("no_issue_found", (PAYLOAD_LIMITATION,)))
+        attempt = self.run_attempt(turn(fetch("g", RESERVE, ["status"])), submit(ABSTAIN))
+        self.assertEqual(
+            (attempt.outcome, attempt.limitations),
+            ("insufficient_evidence", ("Nothing read supports a finding.", PAYLOAD_LIMITATION)),
+        )
 
         # With payloads recorded the same verdict carries no such limitation.
         self.traces = InMemoryTraceStore(content_hash)
@@ -514,6 +519,103 @@ class InternalErrorTests(AgentCase):
             attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(output_dict(finding())))
         self.assert_internal(attempt, "grounding_failed")
         self.assertEqual((attempt.turns, attempt.tool_calls, attempt.candidate_count), (2, 1, 1))
+
+
+class PersistenceTests(AgentCase):
+    """What the engine hands the attempt store: the pending attempt first, then one final write
+    with the attempt, the step log and the evidence ledger (`investigator-agent.md` §11)."""
+
+    def engine(self, *script, **options):
+        self.provider = ScriptedToolLoopProvider(script)
+        return AgentInvestigator(self.traces, self.provider, self.attempts, Budgets(), self.clock, **options)
+
+    def grounded_run(self):
+        quoted = finding(evidence=[evidence(RESERVE), evidence(RESERVE, "input_payload", quote='"quantity":0')])
+        return self.run_attempt(turn(fetch("g", RESERVE), list_all()), submit(output_dict(quoted)))
+
+    def test_create_stores_a_pending_attempt_and_calls_nothing(self):
+        engine = self.engine(submit(ABSTAIN))
+        pending = engine.create(PROJECT_A, TRACE_1)
+        self.assertEqual((pending.status, pending.mode, pending.started_at), ("pending", "bounded_read_only", None))
+        self.assertEqual((pending.provider_name, pending.prompt_version), ("stub-scripted-loop", "agent-v3"))
+        self.assertEqual(self.attempts.get(pending.attempt_id), pending)
+        self.assertEqual((self.provider.requests, self.attempts.statuses), ([], ["pending"]))
+
+    def test_run_takes_the_pending_attempt_to_its_end_under_the_same_id(self):
+        engine = self.engine(submit(ABSTAIN))
+        pending = engine.create(PROJECT_A, TRACE_1)
+        done = engine.run(pending)
+        self.assertEqual((done.attempt_id, done.created_at), (pending.attempt_id, pending.created_at))
+        self.assertEqual((done.status, done.outcome), ("completed", "insufficient_evidence"))
+        self.assertEqual(self.attempts.get(pending.attempt_id), done)
+        self.assertEqual(self.attempts.statuses, ["pending", "running", "completed"])
+
+    def test_a_trace_that_is_gone_when_the_attempt_runs_is_trace_not_found(self):
+        engine = self.engine(submit(ABSTAIN))
+        pending = engine.create(PROJECT_A, TRACE_2)
+        self.assert_failed(engine.run(pending), "trace_not_found", "")
+        self.assertEqual(self.provider.requests, [])
+
+    def test_a_completed_attempt_is_stored_with_its_steps_and_its_ledger(self):
+        attempt = self.grounded_run()
+        steps = self.attempts.steps(attempt.attempt_id)
+        self.assertEqual(
+            [(step.kind, step.tool, step.call_id, step.call_no) for step in steps],
+            [("model", None, None, None), ("tool", "get_span", "g", 1), ("tool", "list_spans", "l", 2),
+             ("model", None, None, None), ("submit", "submit_findings", "s", None)],
+        )
+        ledger = self.attempts.ledgers[attempt.attempt_id]
+        self.assertTrue(ledger)
+        self.assertLessEqual({entry.call_no for entry in ledger}, {1, 2})  # every text belongs to a stored step
+        self.assertTrue(any('"quantity":0' in entry.text for entry in ledger))
+
+    def test_the_names_of_cited_spans_are_kept_with_the_attempt(self):
+        cited = finding(
+            evidence=[evidence(RESERVE), evidence(PLAN, "output_payload", quote='"quantity":0')],
+            relations=[{"kind": "parent_of", "from_span_id": sid(AGENT), "to_span_id": sid(RESERVE)}],
+        )
+        attempt = self.run_attempt(turn(fetch("g", RESERVE), fetch("p", PLAN), fetch("a", AGENT)), submit(output_dict(cited)))
+        self.assertEqual(attempt.outcome, "findings", attempt.grounding_report)
+        self.assertEqual(attempt.span_names, {sid(RESERVE): "span-5", sid(PLAN): "controlled.plan", sid(AGENT): "span-2"})
+
+    def test_a_rejected_candidate_adds_no_span_name(self):
+        attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(output_dict(finding(suspicious_span_id=MISSING, evidence=[evidence(99)]))))
+        self.assertEqual((attempt.outcome, attempt.span_names), ("insufficient_evidence", {}))
+
+    def test_a_failed_attempt_keeps_its_steps_and_no_ledger(self):
+        attempt = self.run_attempt(turn(fetch("g", RESERVE)), ProviderError("auth", PROVIDER_TEXT))
+        self.assert_failed(attempt, "provider_error", "auth")
+        steps = self.attempts.steps(attempt.attempt_id)
+        self.assertEqual([(step.kind, step.tool) for step in steps], [("model", None), ("tool", "get_span")])
+        self.assertEqual(self.attempts.ledgers[attempt.attempt_id], ())
+
+    def test_an_attempt_that_never_reached_the_loop_has_no_steps(self):
+        attempt = self.run_attempt(trace_id=TRACE_2)
+        self.assertEqual((self.attempts.steps(attempt.attempt_id), self.attempts.ledgers), ([], {}))
+
+    def test_cache_token_counts_are_summed_over_the_turns(self):
+        attempt = self.run_attempt(
+            turn(fetch("g", RESERVE), usage=Usage(100, 10, 40, 60)),
+            submit(ABSTAIN).__class__(submit(ABSTAIN).blocks, "tool_use", Usage(200, 20, 160, 5)),
+        )
+        self.assertEqual(
+            (attempt.input_tokens, attempt.output_tokens, attempt.cache_read_tokens, attempt.cache_write_tokens),
+            (300, 30, 200, 65),
+        )
+
+    def test_a_final_write_that_fails_is_internal_error_persist_failed_with_no_finding(self):
+        with mock.patch.object(self.attempts, "finish", side_effect=OSError(InternalErrorTests.SECRET)):
+            attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(output_dict(finding())))
+        self.assertEqual((attempt.status, attempt.failure_code, attempt.failure_detail), ("failed", "internal_error", "persist_failed"))
+        self.assertEqual((attempt.outcome, attempt.findings), (None, ()))
+        self.assertNotIn("hunter2", attempt.model_dump_json())
+        self.assertEqual(self.attempts.statuses, ["pending", "running", "failed"])
+
+    def test_a_step_log_that_cannot_be_written_still_records_the_failure(self):
+        with mock.patch.object(self.attempts, "finish", side_effect=OSError(InternalErrorTests.SECRET)):
+            attempt = self.run_attempt(turn(fetch("g", RESERVE)), ProviderError("auth", PROVIDER_TEXT))
+        self.assertEqual((attempt.status, attempt.failure_code, attempt.failure_detail), ("failed", "internal_error", "persist_failed"))
+        self.assertEqual(self.attempts.get(attempt.attempt_id).status, "failed")
 
 
 if __name__ == "__main__":

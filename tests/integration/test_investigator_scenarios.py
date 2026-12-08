@@ -176,6 +176,7 @@ class Rag04MetadataOnlyTests(unittest.TestCase):
         self.assertEqual(
             attempt.grounding_report, (GroundingReportEntry(candidate_index=0, code="field_not_recorded", kept=False),)
         )
+        self.assertEqual(attempt.limitations, (PAYLOAD_LIMITATION,))  # nothing kept and no payload to read
 
     def test_no_issue_found_carries_the_payload_limitation(self):
         attempt = self.scenario.investigate()

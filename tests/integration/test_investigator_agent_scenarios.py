@@ -436,7 +436,7 @@ class E4Rag04MetadataOnlyTests(unittest.TestCase):
         attempt = investigate(self.scenario, *self.explore(), step(abstain))
         self.assertEqual((attempt.outcome, attempt.findings, attempt.has_failure_findings), ("insufficient_evidence", (), False))
         self.assertEqual(attempt.grounding_report, ())
-        self.assertEqual(attempt.limitations, ("No payload was recorded for any span.",))
+        self.assertEqual(attempt.limitations, ("No payload was recorded for any span.", PAYLOAD_LIMITATION))
 
     def test_e4_no_issue_found_carries_the_payload_limitation(self):
         attempt = investigate(self.scenario, *self.explore(), submit())
@@ -455,6 +455,7 @@ class E4Rag04MetadataOnlyTests(unittest.TestCase):
         attempt = investigate(self.scenario, *self.explore(), submit(guess))
         self.assertEqual((attempt.outcome, attempt.findings, attempt.has_failure_findings), ("insufficient_evidence", (), False))
         self.assertEqual(attempt.grounding_report, (entry("field_not_recorded", kept=False),))
+        self.assertEqual(attempt.limitations, (PAYLOAD_LIMITATION,))
 
 
 if __name__ == "__main__":
