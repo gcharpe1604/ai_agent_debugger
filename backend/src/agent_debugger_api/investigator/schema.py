@@ -11,6 +11,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError, model_validator
 
+from .tools import ToolDef
+
 SCHEMA_VERSION = 1
 MAX_FINDINGS = 5
 MAX_EVIDENCE = 6
@@ -120,3 +122,63 @@ def parse_output(raw: dict | str) -> InvestigatorOutput:
 def output_json_schema() -> dict:
     """JSON Schema handed to the provider with every request."""
     return InvestigatorOutput.model_json_schema()
+
+
+# The same output as the last call of the tool loop (`investigator-agent.md` §7).
+
+SUBMIT_FINDINGS = "submit_findings"
+SUBMIT_DESCRIPTION = (
+    "Finish the investigation. Call this once, last, with everything you found. "
+    f"At most {MAX_FINDINGS} findings, each with 1 to {MAX_EVIDENCE} evidence items; verdict 'findings' needs at "
+    "least one finding, any other verdict needs an empty findings list. "
+    "Evidence: span_id is one a tool returned; content_hash is null unless the span is conflicted, then it is the "
+    "content_hash of the version you read; key is the attribute key when field is 'attribute' (or an event "
+    "attribute key), else null; event_index is the event's index when field is 'event', else null; quote is an "
+    "exact substring (200 characters at most) of the text a tool returned for that field, or null for a field "
+    "with no text (status_code, attempt, retry_of_span_id). "
+    "Explanations are 600 characters at most, limitations 300. Send [] for a list with nothing in it."
+)
+# Checked by pydantic after the call, not by the tool schema: strict tool
+# schemas do not take them, and `title` / `default` are noise to a model.
+_DROPPED_KEYWORDS = frozenset({
+    "minLength", "maxLength", "pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    "multipleOf", "minItems", "maxItems", "minProperties", "maxProperties", "title", "default",
+})  # fmt: skip
+
+
+def _strict(node: object, definitions: dict) -> object:
+    """A copy with references inlined, size keywords dropped and every object closed."""
+    if isinstance(node, list):
+        return [_strict(item, definitions) for item in node]
+    if not isinstance(node, dict):
+        return node
+    if "$ref" in node:
+        return _strict(definitions[node["$ref"].rsplit("/", 1)[-1]], definitions)
+    result = {}
+    for keyword, value in node.items():
+        if keyword == "$defs" or keyword in _DROPPED_KEYWORDS:
+            continue
+        if keyword == "properties":
+            result[keyword] = {name: _strict(schema, definitions) for name, schema in value.items()}
+        else:
+            result[keyword] = _strict(value, definitions)
+    if "properties" in node:
+        result["required"] = list(node["properties"])
+        result["additionalProperties"] = False
+    return result
+
+
+def submit_findings_schema() -> dict:
+    """`InvestigatorOutput` as a strict-compatible tool schema.
+
+    Every property is required. One that may be absent (`content_hash`, `key`,
+    `event_index`, `quote`, `suspicious_span_id`) is nullable; a list that
+    may be empty is sent as []. No references, so no recursion. Lengths,
+    ranges and patterns are not in it: `parse_output` checks them afterwards.
+    """
+    schema = InvestigatorOutput.model_json_schema()
+    return _strict(schema, schema.get("$defs", {}))
+
+
+def submit_findings_tool() -> ToolDef:
+    return ToolDef(name=SUBMIT_FINDINGS, description=SUBMIT_DESCRIPTION, input_schema=submit_findings_schema())
