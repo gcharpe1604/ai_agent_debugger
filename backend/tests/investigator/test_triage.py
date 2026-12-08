@@ -327,9 +327,27 @@ class SilentSignalTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(overview(*shell(*self.siblings(durations))).flagged, ())
 
-        other_names = [span(10 + i, AGENT, start=10 + i, duration=d, span_name=f"tool-{i}")
+        other_names = [span(10 + i, AGENT, start=10 + i, duration=d, span_name=f"tool-{letters(i)}")
                        for i, d in enumerate([10, 10, 10, 10, 100])]
         self.assertEqual(overview(*shell(*other_names)).flagged, ())
+
+    def test_numbered_names_are_one_outlier_population_as_in_the_skeleton(self):
+        # "search · attempt 1" ... "search · attempt 5" differ only in digits: one group of five.
+        numbered = [span(10 + i, AGENT, start=10 + i, duration=d, span_name=f"search · attempt {i + 1}")
+                    for i, d in enumerate([10, 10, 10, 10, 100])]
+        result = overview(*shell(*numbered))
+        self.assertEqual([(row.kind, row.span_id, row.name) for row in result.flagged],
+                         [("silent", sid(14), "search · attempt 5")])
+        self.assertEqual(
+            result.flagged[0].reasons,
+            ("latency outlier: 100 ms against a median of 10 ms over 5 siblings with this name",),
+        )
+        self.assertIn("tool search · attempt # ×5 (5 OK)", result.to_text())
+
+        # Names that still differ after the digits are replaced stay apart.
+        mixed = [span(10 + i, AGENT, start=10 + i, duration=d, span_name=f"{'search' if i % 2 else 'fetch'} {i}")
+                 for i, d in enumerate([10, 10, 10, 10, 100, 10, 10, 10])]
+        self.assertEqual(overview(*shell(*mixed)).flagged, ())
 
         # Five spans with one name, but under two parents: neither group has five.
         split = shell(

@@ -189,8 +189,8 @@ def _empty_retrievals(index: TraceIndex) -> set[str]:
 def _latency_outliers(index: TraceIndex, limits: OverviewLimits) -> dict[str, str]:
     """Spans slower than p99 and than `outlier_median_ratio` x the median of their same-named siblings.
 
-    The population is the children of one parent that share a span name, when
-    there are at least `outlier_min_siblings` of them. p99 is interpolated
+    The population is the children of one parent that share a normalized span
+    name (`normalized_name`, as the skeleton groups them), when there are at least `outlier_min_siblings` of them. p99 is interpolated
     between the two nearest durations, so the slowest of a small group can
     exceed it. Integer arithmetic throughout.
     """
@@ -198,7 +198,7 @@ def _latency_outliers(index: TraceIndex, limits: OverviewLimits) -> dict[str, st
     for parent in index.order:
         by_name: dict[str, list[str]] = defaultdict(list)
         for child in index.children(parent):
-            by_name[index.span(child).span_name].append(child)
+            by_name[normalized_name(index.span(child).span_name)].append(child)
         for members in by_name.values():
             count = len(members)
             if count < max(limits.outlier_min_siblings, 2):
