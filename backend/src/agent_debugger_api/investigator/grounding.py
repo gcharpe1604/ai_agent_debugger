@@ -49,7 +49,7 @@ tests 19 to 37, one per rule; the ledger tests are `test_grounding_ledger.py`.
   33 A4  duplicate (suspect, category) -> one finding
   34     one bad candidate does not affect a good one in the same output
   35     all candidates rejected -> insufficient_evidence, zero findings, codes recorded
-  36     no_issue_found on a metadata-only snapshot carries PAYLOAD_LIMITATION
+  36     no finding kept on a metadata-only snapshot carries PAYLOAD_LIMITATION
   37     pure: same inputs, same result; the snapshot is not changed
 
 Contract
@@ -84,7 +84,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, get_args, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict
 
@@ -127,13 +127,23 @@ AdjustmentCode = Literal[
 ]
 Outcome = Literal["findings", "no_issue_found", "insufficient_evidence"]
 
+# Every report code, in the order `ground` can emit them for one candidate: one
+# rejection, or A1 to A3, then A4, then A5.
+REPORT_CODES: tuple[str, ...] = (*get_args(RejectionCode), *get_args(AdjustmentCode))
+
+
+def keeps_candidate(code: str) -> bool:
+    """`GroundingReportEntry.kept` for a code: an adjustment keeps the finding, except "duplicate" (A4)."""
+    return code in get_args(AdjustmentCode) and code != "duplicate"
+
+
 EXCEPTION_EVENT = "exception"
 
 # What `snapshot._excerpt` puts between the head and the tail of a long payload: "…[5000 chars omitted]…".
 _OMISSION_MARKER = re.compile(r"…\[\d+ chars omitted\]…")
 
-# §6.4: added to the attempt when the model found no issue and no input or
-# output payload was captured.
+# §6.4: added to the attempt when no finding is kept (no_issue_found or
+# insufficient_evidence) and no input or output payload was captured.
 PAYLOAD_LIMITATION = "payloads were not captured; semantic checks were not possible"
 
 # A5 (`investigator-agent.md` §9): the highest priority a claim type can carry.
@@ -816,13 +826,14 @@ def ground(source: Evidence | Snapshot, output: InvestigatorOutput) -> Grounding
 
     Outcome (§6.4):
     - "findings": at least one grounded finding.
-    - "no_issue_found": the model returned it. When
-      the evidence's `payloads_captured` is False, add PAYLOAD_LIMITATION to
-      `limitations`.
+    - "no_issue_found": the model returned it.
     - "insufficient_evidence": the model returned it, or the model returned
       findings and every one was rejected.
 
-    The model's own `output.limitations` are carried into `limitations`.
+    The model's own `output.limitations` are carried into `limitations`. When
+    no finding is kept and the evidence's `payloads_captured` is False,
+    PAYLOAD_LIMITATION is added after them (once: not again if the model
+    already wrote the same sentence).
     `has_failure_findings` is False when no finding remains or all of them are
     recovered_failure.
 
@@ -857,10 +868,10 @@ def ground(source: Evidence | Snapshot, output: InvestigatorOutput) -> Grounding
         outcome = "findings"
     elif output.verdict == "no_issue_found":
         outcome = "no_issue_found"
-        if not evidence.payloads_captured:
-            limitations += (PAYLOAD_LIMITATION,)
     else:  # the model said so, or it returned findings and every one was rejected
         outcome = "insufficient_evidence"
+    if not findings and not evidence.payloads_captured and PAYLOAD_LIMITATION not in limitations:
+        limitations += (PAYLOAD_LIMITATION,)
 
     return GroundingResult(
         findings=tuple(findings),

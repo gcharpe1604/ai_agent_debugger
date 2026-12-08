@@ -53,6 +53,6 @@ app.state.trace_store = LazyReadStore()
 @app.middleware("http")
 async def uncached_telemetry(request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(("/api/v1/local/", "/api/v1/projects")):
+    if request.url.path.startswith(("/api/v1/local/", "/api/v1/projects", "/api/v1/investigations")):
         response.headers["Cache-Control"] = "no-store"
     return response

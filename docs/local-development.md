@@ -154,7 +154,9 @@ docker compose logs kafka-init     # lists agentdbg.traces.v1 and agentdbg.trace
 
 ## Investigator provider (Amazon Bedrock)
 
-The investigator defaults to `INVESTIGATOR_PROVIDER=scripted`, which never calls a model. To use Bedrock (branch `feat/bedrock-provider`):
+The investigator defaults to `INVESTIGATOR_MODE=agent` with `INVESTIGATOR_PROVIDER=scripted`: the tool loop runs with a scripted reader that lists the ERROR spans, reads the first one and abstains. No model is called. Attempts, their steps and the evidence ledger are stored in PostgreSQL, so run the migrations first (`uv run --project backend --locked alembic -c backend/alembic.ini upgrade head`, as in the durable setup above). `POST .../investigations` answers 202 with an `attempt_id`; read the result from `GET /api/v1/investigations/{attempt_id}` and the step log from `.../steps`. A request is refused with 429 while another investigation runs, or once `INVESTIGATOR_DAILY_USER_LIMIT` (20) or `INVESTIGATOR_DAILY_GLOBAL_LIMIT` (200) attempts were started in the last 24 hours.
+
+Bedrock works only on the older one-call path, `INVESTIGATOR_MODE=single` (attempts in memory). To use it:
 
 1. In the Bedrock console, pick a region where your model supports the Converse API and structured outputs (the model card lists both). That is `AWS_REGION`.
 2. Open the model in the Bedrock model catalog and complete any access step it shows (Anthropic models ask for a one-time use-case form). Without it, calls fail with `AccessDeniedException` (smoke exit 4).
@@ -163,7 +165,7 @@ The investigator defaults to `INVESTIGATOR_PROVIDER=scripted`, which never calls
 5. In one PowerShell window only, never in a committed file:
 
    ```powershell
-   $env:INVESTIGATOR_PROVIDER = 'bedrock'; $env:AWS_REGION = '<region>'; $env:BEDROCK_MODEL_ID = '<model or profile id>'; $env:AWS_BEARER_TOKEN_BEDROCK = '<key>'
+   $env:INVESTIGATOR_MODE = 'single'; $env:INVESTIGATOR_PROVIDER = 'bedrock'; $env:AWS_REGION = '<region>'; $env:BEDROCK_MODEL_ID = '<model or profile id>'; $env:AWS_BEARER_TOKEN_BEDROCK = '<key>'
    ```
 
 6. Check, then record the region and model ID (not the key) in `docs/handoff.md` §6:

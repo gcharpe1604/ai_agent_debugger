@@ -511,6 +511,22 @@ class UnchangedRuleTests(LedgerCase):
         self.assertEqual(result.outcome, "no_issue_found")
         self.assertEqual(result.limitations, ("Only metadata was checked.", PAYLOAD_LIMITATION))
 
+    def test_insufficient_evidence_carries_the_payload_limitation_when_no_payload_was_captured(self):
+        self.use(*failed_tool_trace(payloads=False))
+        with self.subTest("the model abstained"):
+            result = grounding.ground(self.evidence, output(verdict="insufficient_evidence", limitations=("Nothing to read.",)))
+            self.assertEqual((result.outcome, result.limitations), ("insufficient_evidence", ("Nothing to read.", PAYLOAD_LIMITATION)))
+        with self.subTest("every candidate was rejected"):
+            result = grounding.ground(self.evidence, output(finding()))  # nothing was fetched
+            self.assertEqual((result.outcome, result.limitations), ("insufficient_evidence", (PAYLOAD_LIMITATION,)))
+        with self.subTest("the model already wrote the sentence: it is not repeated"):
+            result = grounding.ground(self.evidence, output(verdict="insufficient_evidence", limitations=(PAYLOAD_LIMITATION,)))
+            self.assertEqual(result.limitations, (PAYLOAD_LIMITATION,))
+        self.use(*failed_tool_trace())
+        with self.subTest("payloads captured: no payload limitation"):
+            result = grounding.ground(self.evidence, output(verdict="insufficient_evidence", limitations=("Unclear.",)))
+            self.assertEqual(result.limitations, ("Unclear.",))
+
     def test_all_candidates_rejected_is_insufficient_evidence(self):
         result = grounding.ground(self.evidence, output(finding()))  # nothing was fetched
         self.assertEqual((result.outcome, result.findings), ("insufficient_evidence", ()))

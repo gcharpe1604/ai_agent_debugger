@@ -1,20 +1,22 @@
 """Analysis attempt record and its store port (`docs/proposals/investigator.md` §2, §6.1, §6.4).
 
-In memory only for now. PostgreSQL (`analysis_attempts`, `findings`,
-`finding_evidence`) comes with handoff action 6; the fields follow
-`database.md` §4.3 to §4.5 plus the additions listed in the proposal's C7.
+Two stores implement the port: `InMemoryAttemptStore` here (tests, and the
+single-call path) and `PostgresAttemptStore` in `attempt_store_pg.py` (the agent
+loop behind the API, `investigator-agent.md` §11).
 """
 
 from __future__ import annotations
 
 import os
-
+from collections.abc import Sequence
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from .grounding import GroundedFinding, GroundingReportEntry, Outcome
+from .ledger import LedgerText
+from .loop import StepRecord
 
 AttemptStatus = Literal["pending", "running", "completed", "failed"]
 FailureCode = Literal[
@@ -67,6 +69,8 @@ class AnalysisAttempt(BaseModel):
     provider_calls: int = 0
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cache_read_tokens: int | None = None  # agent loop only
+    cache_write_tokens: int | None = None
     latency_ms: int | None = None
 
     # Agent loop counters (`loop.LoopResult`); left at their defaults in direct mode.
@@ -80,6 +84,9 @@ class AnalysisAttempt(BaseModel):
     grounding_report: tuple[GroundingReportEntry, ...] = ()
     limitations: tuple[str, ...] = ()
     has_failure_findings: bool = False
+    # Agent loop: the name of every span a kept finding cites (evidence, suspect,
+    # relation ends), as the trace index had it. Lets the API name a span without reading the trace again.
+    span_names: dict[str, str] = {}
 
     created_at: int  # ns
     started_at: int | None = None
@@ -88,6 +95,23 @@ class AnalysisAttempt(BaseModel):
 
 class IllegalTransition(Exception):
     pass
+
+
+def check_new(attempt: AnalysisAttempt) -> None:
+    if attempt.status != "pending":
+        raise IllegalTransition("a new attempt must be pending")
+
+
+def check_update(current_status: str, attempt: AnalysisAttempt) -> None:
+    """The lifecycle rules every store applies to a write over an attempt in `current_status`."""
+    if attempt.status not in _NEXT[current_status]:
+        raise IllegalTransition(f"{current_status} -> {attempt.status}")
+    if attempt.status == "running" and attempt.mode == "direct" and attempt.snapshot_json is None:
+        raise IllegalTransition("a running attempt needs its snapshot")
+    if attempt.status == "failed" and (attempt.findings or attempt.failure_code is None):
+        raise IllegalTransition("a failed attempt has a failure code and no findings")
+    if attempt.status == "completed" and attempt.outcome is None:
+        raise IllegalTransition("a completed attempt has an outcome")
 
 
 @runtime_checkable
@@ -100,10 +124,25 @@ class AttemptStore(Protocol):
         """Replace an attempt. Raises IllegalTransition for a status change the lifecycle does not allow."""
         ...
 
+    def finish(self, attempt: AnalysisAttempt, steps: Sequence[StepRecord], ledger: Sequence[LedgerText]) -> None:
+        """The agent loop's last write: `update` plus the loop's step log and the texts its tools returned.
+
+        One transaction: the attempt is never completed or failed without its steps.
+        """
+        ...
+
     def get(self, attempt_id: UUID) -> AnalysisAttempt | None: ...
 
     def list_for_trace(self, project_id: UUID, trace_id: str) -> list[AnalysisAttempt]:
         """Attempts of one trace, oldest first."""
+        ...
+
+    def steps(self, attempt_id: UUID) -> list[StepRecord] | None:
+        """The step log `finish` stored, in order. None for an unknown attempt; [] before `finish`."""
+        ...
+
+    def count_created_since(self, since_ns: int, project_id: UUID | None = None) -> int:
+        """Attempts with created_at >= since_ns, of one project or (None) of every project. For the daily caps."""
         ...
 
 
@@ -114,35 +153,36 @@ class InMemoryAttemptStore:
         # Bounded: the oldest attempt (by created_at) is evicted on create past the cap.
         self.max_attempts = max_attempts if max_attempts is not None else int(os.environ.get("INVESTIGATOR_MAX_ATTEMPTS", "200"))
         self._attempts: dict[UUID, AnalysisAttempt] = {}
+        self._steps: dict[UUID, tuple[StepRecord, ...]] = {}
+        self.ledgers: dict[UUID, tuple[LedgerText, ...]] = {}  # what `finish` was given; for tests
         self.history: list[tuple[UUID, str]] = []  # (attempt_id, status) per write
 
     def create(self, attempt: AnalysisAttempt) -> None:
         if attempt.attempt_id in self._attempts:
             raise IllegalTransition("attempt already exists")
-        if attempt.status != "pending":
-            raise IllegalTransition("a new attempt must be pending")
+        check_new(attempt)
         while len(self._attempts) >= max(self.max_attempts, 1):
             oldest = min(self._attempts.values(), key=lambda stored: stored.created_at)
             del self._attempts[oldest.attempt_id]
+            self._steps.pop(oldest.attempt_id, None)
+            self.ledgers.pop(oldest.attempt_id, None)
         self._write(attempt)
 
     def update(self, attempt: AnalysisAttempt) -> None:
         current = self._attempts.get(attempt.attempt_id)
         if current is None:
             raise IllegalTransition("unknown attempt")
-        if attempt.status not in _NEXT[current.status]:
-            raise IllegalTransition(f"{current.status} -> {attempt.status}")
+        check_update(current.status, attempt)
         if any(getattr(attempt, name) != getattr(current, name) for name in _IDENTITY):
             raise IllegalTransition("identity fields cannot change")
         if current.status == "running" and any(getattr(attempt, name) != getattr(current, name) for name in _SNAPSHOT):
             raise IllegalTransition("the snapshot is fixed once the attempt is running")
-        if attempt.status == "running" and attempt.mode == "direct" and attempt.snapshot_json is None:
-            raise IllegalTransition("a running attempt needs its snapshot")
-        if attempt.status == "failed" and (attempt.findings or attempt.failure_code is None):
-            raise IllegalTransition("a failed attempt has a failure code and no findings")
-        if attempt.status == "completed" and attempt.outcome is None:
-            raise IllegalTransition("a completed attempt has an outcome")
         self._write(attempt)
+
+    def finish(self, attempt: AnalysisAttempt, steps: Sequence[StepRecord], ledger: Sequence[LedgerText]) -> None:
+        self.update(attempt)
+        self._steps[attempt.attempt_id] = tuple(steps)
+        self.ledgers[attempt.attempt_id] = tuple(ledger)
 
     def _write(self, attempt: AnalysisAttempt) -> None:
         self._attempts[attempt.attempt_id] = attempt  # frozen, so safe to share
@@ -150,6 +190,18 @@ class InMemoryAttemptStore:
 
     def get(self, attempt_id: UUID) -> AnalysisAttempt | None:
         return self._attempts.get(attempt_id)
+
+    def steps(self, attempt_id: UUID) -> list[StepRecord] | None:
+        if attempt_id not in self._attempts:
+            return None
+        return list(self._steps.get(attempt_id, ()))
+
+    def count_created_since(self, since_ns: int, project_id: UUID | None = None) -> int:
+        return sum(
+            1
+            for attempt in self._attempts.values()
+            if attempt.created_at >= since_ns and (project_id is None or attempt.project_id == project_id)
+        )
 
     def list_for_trace(self, project_id: UUID, trace_id: str) -> list[AnalysisAttempt]:
         return sorted(

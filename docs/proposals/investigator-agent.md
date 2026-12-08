@@ -1,8 +1,9 @@
-# Agentic Investigator — Design Spec (v1.1, 2026-12-07)
+# Agentic Investigator — Design Spec (v1.2, 2026-12-08)
 
 Status: **proposed, not built**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
 
 Changelog: v1.1 (2026-12-07 late) — open questions §17 decided: Anthropic API default (Bedrock adapter deferred), no single-call fallback, no compaction in v1 (hard context ceiling instead), daily caps 20/user and 200/global, ledger retention tied to the attempt.
+v1.2 (2026-12-08) — §6.2: `context_exceeded` fails the attempt with code `context_exceeded`, with no forced submit (user decision 2026-12-08); §5.2: tool results name their fields as evidence does (`input_payload`, `output_payload`, `error_payload`).
 
 ---
 
@@ -114,12 +115,14 @@ No payload text in the overview except flagged spans' `status_description` (≤2
 | Tool | Args (all `required`, nullable where optional) | Returns |
 |---|---|---|
 | `list_spans` | `operation_type: enum|null`, `status: OK|ERROR|UNSET|null`, `name_contains: str|null`, `cursor: str|null` | ≤50 rows: `span_id, parent_span_id, operation_type, span_name, status, attempt, duration_ms`; `next_cursor` |
-| `get_span` | `span_id`, `fields: [attributes, events, status, input, output, error]`, `offset: int|null` | Selected fields. Payload fields: `{state, untrusted_payload (≤ 3,000 chars from offset), full_length, offset, next_offset}` |
+| `get_span` | `span_id`, `fields: [attributes, events, status, input, output, error]`, `offset: int|null` | Selected fields, under the evidence names: `fields` value `input` returns `input_payload`, `output` returns `output_payload`, `error` returns `error_payload`. Payload fields: `{state, untrusted_payload (≤ 3,000 chars from offset), full_length, offset, next_offset}` |
 | `get_path` | `span_id` | Ancestors root→span: `span_id, operation_type, span_name, status` |
 | `get_children` | `span_id`, `cursor: str|null` | ≤50 child rows (same shape as `list_spans`), `next_cursor` |
-| `search_trace` | `text: str (3–200 chars)`, `cursor: str|null` | ≤20 matches: `span_id, field (input/output/error/status_description), match_offset, snippet (±120 chars)`; plain case-insensitive substring, never regex |
+| `search_trace` | `text: str (3–200 chars)`, `cursor: str|null` | ≤20 matches: `span_id, field (input_payload/output_payload/error_payload/status_description), match_offset, snippet (±120 chars)`; plain case-insensitive substring, never regex |
 | `search_reference` *(Phase 2)* | `query: str`, `cursor: str|null` | ≤5 chunks: `chunk_id, doc_id, title, version, effective_date, text (≤ 1,500 chars)` |
 | `submit_findings` | `InvestigatorOutput` (§7) | Terminal. Ends the loop. |
+
+Result field names are the evidence field names of the output schema (§7), so the model can cite a field exactly as a tool returned it.
 
 Tool descriptions say when to use each tool, give one example, and say what the result fields mean (Anthropic "writing tools for agents" guidance).
 
@@ -155,7 +158,7 @@ loop:
       else: force_submit(); break
     max_tokens | malformed:
       do NOT execute partial tool calls; force_submit(); break
-    context_exceeded: force_submit(); break
+    context_exceeded: fail("context_exceeded")   # no forced submit
     refused: fail("provider_refused")
 force_submit():
   append "Budget reached. Submit findings now from evidence already read.
@@ -165,6 +168,7 @@ force_submit():
 ```
 - **Turn** = one model call. 12 turns total: up to 11 exploring + 1 reserved for the forced submit.
 - Provider transient errors: retry the same call once (existing `TRANSIENT_KINDS`); the retry does not count as a turn.
+- `context_exceeded` fails the attempt with code `context_exceeded`, on an exploring turn and on the forced-submit turn alike. No forced submit follows: it would send the same context again.
 - If the forced submit itself fails (provider error, invalid output), the attempt fails with that code. No fallback path (D11); the UI offers "Retry".
 
 ### 6.3 Context bound (replaces compaction)
