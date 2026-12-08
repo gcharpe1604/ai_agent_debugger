@@ -117,6 +117,7 @@ class BareCallTests(unittest.TestCase):
         self.assertEqual((tool["toolSpec"]["name"], tool["toolSpec"]["strict"]), ("submit_findings", True))
         self.assertEqual(call["toolConfig"]["toolChoice"], {"tool": {"name": "submit_findings"}})
         self.assertEqual(call["modelId"], DEFAULT_MODEL_ID)
+        self.assertEqual(call["additionalModelRequestFields"], {"thinking": {"type": "disabled"}})
         lines = out.splitlines()
         self.assertEqual(lines[0], f"model_id={DEFAULT_MODEL_ID} region=us-west-2 auth=bearer token (AWS_BEARER_TOKEN_BEDROCK)")
         self.assertRegex(lines[1], r"^bare: ok stopReason=tool_use tool_called=True latency_ms=\d+$")
@@ -169,6 +170,8 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(len(client.calls), 5)
         self.assertEqual(client.calls[1]["toolConfig"]["toolChoice"], {"tool": {"name": "submit_findings"}})  # the warm-up
         self.assertEqual(len(client.calls[1]["toolConfig"]["tools"]), 6)
+        for call in client.calls:  # bare call, warm-up and every turn
+            self.assertEqual(call["additionalModelRequestFields"], {"thinking": {"type": "disabled"}})
         lines = out.splitlines()
         self.assertRegex(lines[3], r"^warm-up: ok=True latency_ms=\d+ cold=False stop_reason=max_tokens error_kind=None$")
         self.assertEqual(lines[4], "agent: status=completed outcome=findings failure_code=None failure_detail=None")

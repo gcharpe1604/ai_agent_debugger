@@ -38,6 +38,7 @@ from agent_debugger_api.contracts.fakes import InMemoryTraceStore
 from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
 from agent_debugger_api.investigator.bedrock_converse import (
     READ_TIMEOUT_S,
+    THINKING_OFF,
     BedrockToolLoopProvider,
     error_kind,
     tool_config,
@@ -64,7 +65,7 @@ MESSAGES = {
     "auth": (3, "credentials rejected or missing: set AWS_BEARER_TOKEN_BEDROCK (a Bedrock API key, not expired, made in this region) or configure AWS credentials"),
     "AccessDeniedException": (4, ACCESS_DENIED),
     "ResourceNotFoundException": (5, "model not found: check INVESTIGATOR_MODEL_ID and that the inference profile exists in AWS_REGION (aws bedrock list-inference-profiles)"),
-    "ValidationException": (5, "request rejected: a model ID that is wrong for this region, a model called without its inference profile, or a tool schema the model refuses"),
+    "ValidationException": (5, "request rejected: a model ID that is wrong for this region, a model called without its inference profile, a tool schema the model refuses, or a model that does not accept thinking disabled"),
     "ModelNotReadyException": (7, "model not ready: retry in a minute"),
     "EndpointConnectionError": (5, "cannot reach bedrock-runtime in AWS_REGION: check the region name and the network"),
     "rate_limited": (6, "throttled: wait a minute and retry; new accounts start with low quotas"),
@@ -88,6 +89,7 @@ def bare_call(client, model_id: str) -> int:
             messages=[{"role": "user", "content": [{"text": "Smoke test. There is no trace. Submit no findings."}]}],
             toolConfig=tool_config([submit_findings_tool()], ToolChoice(SUBMIT_FINDINGS)),
             inferenceConfig={"maxTokens": 512, "temperature": 0},
+            additionalModelRequestFields=THINKING_OFF,  # as the adapter sends on every call
         )
     except Exception as error:  # noqa: BLE001
         exit_code, line = describe_failure(*error_kind(error))

@@ -86,6 +86,7 @@ class WarmUpCallTests(unittest.TestCase):
         self.assertEqual(call["toolConfig"]["toolChoice"], {"tool": {"name": SUBMIT_FINDINGS}})
         self.assertEqual(call["system"][0], {"text": INSTRUCTIONS_V3})
         self.assertEqual(call["inferenceConfig"]["maxTokens"], 16)
+        self.assertEqual(call["additionalModelRequestFields"], {"thinking": {"type": "disabled"}})
         self.assertEqual((result.ok, result.stop_reason), (True, "max_tokens"))
 
     def test_a_fast_answer_is_warm_and_a_slow_one_is_cold(self):

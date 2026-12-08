@@ -14,6 +14,16 @@ nothing about investigations.
 `toolConfig` goes with every call: Converse rejects tool blocks in the history
 without it. A tool result is one `json` block, never mixed with text.
 
+Thinking is turned off on every call: `additionalModelRequestFields`
+`{"thinking": {"type": "disabled"}}`. Claude Haiku 5.5 thinks by default (adaptive),
+and the loop forces `submit_findings` with `toolChoice`; the turns here are short
+tool calls that need no thinking budget. Source: AWS Bedrock user guide, "Adaptive
+thinking" (claude-messages-adaptive-thinking.html, read 2026-12-08): "To turn
+thinking off where the model allows it, send `"thinking": {"type": "disabled"}`",
+for Converse "inside `additionalModelRequestFields`"; its table allows that on
+Claude Haiku 5.5 at effort `high` or below (the default effort is `medium`, and none
+is sent). A model that does not accept the field answers with a validation error.
+
 Two cache points: after the system text (tool definitions come before the
 system text in the cached prefix, so this covers both) and after the first
 block of the first message, which is the overview. Everything before a cache
@@ -74,6 +84,8 @@ DEFAULT_REGION = "us-east-1"
 READ_TIMEOUT_S = 120.0
 
 CACHE_POINT = {"cachePoint": {"type": "default"}}
+# Model-specific request fields, passed through by Converse as they are (module docstring).
+THINKING_OFF = {"thinking": {"type": "disabled"}}
 
 _STOP_REASONS: dict[str, StopReason] = {
     "end_turn": "end_turn",
@@ -178,6 +190,7 @@ class BedrockToolLoopProvider:
             "messages": converse_messages(messages),
             "toolConfig": tool_config(tools, tool_choice),
             "inferenceConfig": {"maxTokens": max_tokens, "temperature": 0},
+            "additionalModelRequestFields": {"thinking": dict(THINKING_OFF["thinking"])},
         }
 
     def step(

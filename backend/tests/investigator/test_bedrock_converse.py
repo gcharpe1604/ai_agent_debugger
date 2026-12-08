@@ -149,9 +149,19 @@ class RequestShapeTests(unittest.TestCase):
 
     def test_model_system_and_inference_settings(self):
         for call in self.calls:
-            self.assertEqual(set(call), {"modelId", "system", "messages", "toolConfig", "inferenceConfig"})
+            self.assertEqual(
+                set(call), {"modelId", "system", "messages", "toolConfig", "inferenceConfig", "additionalModelRequestFields"}
+            )
             self.assertEqual(call["modelId"], MODEL)
             self.assertEqual(call["inferenceConfig"], {"maxTokens": Budgets().explore_max_tokens, "temperature": 0})
+
+    def test_thinking_is_disabled_on_every_call_through_additional_model_request_fields(self):
+        self.assertEqual(len(self.calls), 3)
+        for call in self.calls:
+            self.assertEqual(call["additionalModelRequestFields"], {"thinking": {"type": "disabled"}})
+            # Nothing else model-specific: no effort (the default, medium, is allowed with thinking off), no budget.
+            self.assertNotIn("output_config", call["additionalModelRequestFields"])
+            self.assertNotIn("thinking", call["inferenceConfig"])
 
     def test_a_cache_point_follows_the_system_text_and_the_overview_and_nothing_else(self):
         for call in self.calls:
@@ -198,6 +208,8 @@ class RequestDetailTests(unittest.TestCase):
         self.assertEqual(call["toolConfig"]["toolChoice"], {"tool": {"name": SUBMIT_FINDINGS}})
         self.assertEqual(len(call["toolConfig"]["tools"]), 6)
         self.assertEqual(call["inferenceConfig"]["maxTokens"], 8192)
+        # The forced submit is the call that needs it most.
+        self.assertEqual(call["additionalModelRequestFields"], {"thinking": {"type": "disabled"}})
 
     def test_text_the_loop_adds_after_results_follows_them_in_the_same_message(self):
         messages = [
@@ -227,9 +239,11 @@ class RequestDetailTests(unittest.TestCase):
         step(bedrock, messages)
         client.calls[0]["system"].append("x")
         client.calls[0]["messages"][0]["content"].clear()
+        client.calls[0]["additionalModelRequestFields"]["thinking"]["type"] = "adaptive"
         self.assertEqual(messages, [Message("user", (Text("overview"),))])
         self.assertEqual([tool.input_schema for tool in LOOP_TOOLS], before)
         self.assertEqual(bedrock_converse.CACHE_POINT, CACHE_POINT)
+        self.assertEqual(bedrock_converse.THINKING_OFF, {"thinking": {"type": "disabled"}})
 
 
 class ResponseTests(unittest.TestCase):
