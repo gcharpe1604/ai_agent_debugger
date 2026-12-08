@@ -12,8 +12,12 @@ gets one turn less.
     tool_use                            calls run in order; results go back, one per call_id
     end_turn                            first time: a reminder to submit; second time: forced submit
     max_tokens, malformed               nothing in the turn is executed; forced submit
-    context_exceeded                    forced submit
+    context_exceeded                    the loop fails: context_exceeded
     refused                             the loop fails: provider_refused
+
+`context_exceeded` is not followed by a forced submit: that call would send the
+same context again, plus one message, and be refused the same way. This differs
+from §6.2 of the spec (user decision 2026-12-08).
 
 The result is the arguments of `submit_findings` as the model sent them. They
 are not validated or grounded here, and nothing here is wired into the engine
@@ -58,12 +62,10 @@ CHARS_PER_TOKEN = 4
 
 LOOP_TOOLS: tuple[ToolDef, ...] = (*TOOLS, submit_findings_tool())
 
-FailureCode = Literal["provider_error", "provider_refused", "invalid_output"]
+FailureCode = Literal["provider_error", "provider_refused", "invalid_output", "context_exceeded"]
 StepKind = Literal["model", "tool", "submit"]
 # Why the submit was forced. The first four are budgets, the rest are turns that could not continue.
-ForcedReason = Literal[
-    "turns", "tool_calls", "wall_clock", "input_tokens", "end_turn", "max_tokens", "malformed", "context_exceeded"
-]
+ForcedReason = Literal["turns", "tool_calls", "wall_clock", "input_tokens", "end_turn", "max_tokens", "malformed"]
 
 
 @dataclass(frozen=True)
@@ -227,6 +229,8 @@ class _Run:
         response = self.step(ToolChoice(SUBMIT_FINDINGS), self.budgets.submit_max_tokens)
         if response.stop_reason == "refused":
             return self.result(failure="provider_refused")
+        if response.stop_reason == "context_exceeded":
+            return self.result(failure="context_exceeded")
         if response.stop_reason == "tool_use":  # anything else may hold a call that was cut short
             for block in response.blocks:
                 if isinstance(block, ToolCall) and block.name == SUBMIT_FINDINGS and isinstance(block.args, dict):
@@ -245,6 +249,8 @@ class _Run:
             calls = [block for block in response.blocks if isinstance(block, ToolCall)]
             if response.stop_reason == "refused":
                 return self.result(failure="provider_refused")
+            if response.stop_reason == "context_exceeded":
+                return self.result(failure="context_exceeded")  # nothing in the turn is run
             if response.stop_reason == "tool_use" and calls:
                 final_args = self.run_calls(response, calls)
                 if final_args is not None:
@@ -256,7 +262,7 @@ class _Run:
                     self.messages.append(Message("assistant", text))
                 _to_user(self.messages, Text(SUBMIT_REMINDER))
             else:
-                # end_turn again, max_tokens, malformed, context_exceeded, or tool_use without a call.
+                # end_turn again, max_tokens, malformed, or tool_use without a call.
                 # The turn's blocks are dropped: a call in them may be cut short and has no result.
                 forced = "malformed" if response.stop_reason == "tool_use" else response.stop_reason
                 return self.force_submit(forced)
