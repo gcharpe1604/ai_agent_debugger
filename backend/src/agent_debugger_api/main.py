@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -13,6 +14,8 @@ from agent_debugger_api.auth.settings import SESSION_COOKIE, SESSION_MAX_AGE_S, 
 from agent_debugger_api.ingest.kafka_publisher import KafkaSpanPublisher
 from agent_debugger_api.ingest.settings import get_ingest_settings
 from agent_debugger_api.investigator import attempt_store_pg
+from agent_debugger_api.investigator.factory import loop_provider_from_env, mode_from_env
+from agent_debugger_api.investigator.warmup import WarmUpGate
 from agent_debugger_api.traces.read_store import LazyReadStore
 
 
@@ -41,10 +44,35 @@ async def fail_interrupted_investigations() -> int | None:
     return count
 
 
+def start_investigator_warm_up(app: FastAPI) -> WarmUpGate | None:
+    """Startup, Bedrock tool loop only: warm the strict tool schemas now and every 12 h (spec §10.4).
+
+    Returns at once: the call runs on a daemon thread. The provider built here is the one the
+    investigation routes use, and they wait for a warm-up in progress (`app.state.investigator_warm_up`).
+    Never stops the app from starting.
+    """
+    if (os.environ.get("INVESTIGATOR_PROVIDER") or "").strip().lower() != "bedrock":
+        return None
+    try:
+        if mode_from_env() != "agent":
+            return None
+        provider = loop_provider_from_env()
+    except Exception as error:
+        logger.warning("investigator warm-up skipped: %s", type(error).__name__)
+        return None
+    app.state.investigator_provider = ("agent", provider)
+    gate = app.state.investigator_warm_up = WarmUpGate(provider)
+    gate.start()
+    return gate
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await fail_interrupted_investigations()
+    warm_up_gate = start_investigator_warm_up(app)
     yield
+    if warm_up_gate is not None:
+        warm_up_gate.stop()
     # The producer connects lazily on the first durable batch; close it if it did.
     await app.state.span_publisher.close()
 

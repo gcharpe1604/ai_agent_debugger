@@ -1,13 +1,12 @@
 """Provider and mode selection from the environment, and the default no-model loop provider."""
 
-import sys
-import types
 import unittest
 from unittest import mock
 
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
-from agent_debugger_api.investigator import factory
+from agent_debugger_api.investigator import bedrock_converse
 from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
+from agent_debugger_api.investigator.bedrock_converse import BedrockToolLoopProvider
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator
 from agent_debugger_api.investigator.factory import (
     NO_MODEL,
@@ -21,9 +20,6 @@ from agent_debugger_api.investigator.provider import ToolLoopProvider
 from agent_debugger_api.trace_writer.content_hash import content_hash
 from tests.contracts.factories import PROJECT_A, TRACE_1
 from tests.investigator.factories import RESERVE, failed_tool_trace, retry_trace, sid
-
-ADAPTER = "agent_debugger_api.investigator.bedrock_converse"
-
 
 class ModeTests(unittest.TestCase):
     def test_agent_is_the_default_and_single_is_chosen_by_name(self):
@@ -50,20 +46,28 @@ class LoopProviderTests(unittest.TestCase):
             self.assertIsInstance(provider, ToolLoopProvider)
         self.assertEqual((provider.name, provider.model_id), ("stub-scripted-loop", "scripted-1"))
 
-    def test_bedrock_without_the_adapter_module_is_not_configured(self):
-        self.assertNotIn(ADAPTER, sys.modules)  # the adapter is not part of this change
-        with self.assertRaises(ProviderNotConfigured):
-            loop_provider_from_env({"INVESTIGATOR_PROVIDER": "bedrock"})
+    def test_bedrock_builds_the_converse_tool_loop_adapter(self):
+        client = object()
+        env = {"INVESTIGATOR_PROVIDER": " Bedrock ", "INVESTIGATOR_MODEL_ID": "us.example.model", "AWS_REGION": "us-west-2"}
+        with mock.patch.object(bedrock_converse, "make_client", return_value=client) as make_client:
+            provider = loop_provider_from_env(env)
+        self.assertIsInstance(provider, BedrockToolLoopProvider)
+        self.assertIsInstance(provider, ToolLoopProvider)
+        self.assertEqual((provider.name, provider.model_id, provider.region), ("bedrock", "us.example.model", "us-west-2"))
+        self.assertIs(provider._client, client)
+        make_client.assert_called_once_with("us-west-2", bedrock_converse.READ_TIMEOUT_S)
 
-    def test_bedrock_is_built_by_the_adapter_module_once_it_exists(self):
-        adapter = types.ModuleType(ADAPTER)
-        built = object()
-        seen = []
-        adapter.provider_from_env = lambda env: seen.append(env) or built
-        env = {"INVESTIGATOR_PROVIDER": "Bedrock"}
-        with mock.patch.dict(sys.modules, {ADAPTER: adapter}), mock.patch.object(factory, "bedrock_converse", adapter, create=True):
-            self.assertIs(loop_provider_from_env(env), built)
-        self.assertEqual(seen, [env])
+    def test_bedrock_needs_no_setting_but_its_name(self):
+        with mock.patch.object(bedrock_converse, "make_client", return_value=object()):
+            provider = loop_provider_from_env({"INVESTIGATOR_PROVIDER": "bedrock"})
+        self.assertEqual((provider.model_id, provider.region), (bedrock_converse.DEFAULT_MODEL_ID, "us-east-1"))
+
+    def test_a_bedrock_client_that_cannot_be_built_is_not_configured_without_the_reason(self):
+        failure = ValueError("bad region secret-value")
+        with mock.patch.object(bedrock_converse, "make_client", side_effect=failure), self.assertRaises(ProviderNotConfigured) as raised:
+            loop_provider_from_env({"INVESTIGATOR_PROVIDER": "bedrock", "AWS_REGION": "secret-value"})
+        self.assertNotIn("secret-value", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
 
     def test_another_name_is_refused_without_repeating_it(self):
         for name in ("anthropic", "openai", "secret-value"):  # the Anthropic adapter is deferred: no hook

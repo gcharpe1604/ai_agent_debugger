@@ -156,7 +156,31 @@ docker compose logs kafka-init     # lists agentdbg.traces.v1 and agentdbg.trace
 
 The investigator defaults to `INVESTIGATOR_MODE=agent` with `INVESTIGATOR_PROVIDER=scripted`: the tool loop runs with a scripted reader that lists the ERROR spans, reads the first one and abstains. No model is called. Attempts, their steps and the evidence ledger are stored in PostgreSQL, so run the migrations first (`uv run --project backend --locked alembic -c backend/alembic.ini upgrade head`, as in the durable setup above). `POST .../investigations` answers 202 with an `attempt_id`; read the result from `GET /api/v1/investigations/{attempt_id}` and the step log from `.../steps`. A request is refused with 429 while another investigation runs, or once `INVESTIGATOR_DAILY_USER_LIMIT` (20) or `INVESTIGATOR_DAILY_GLOBAL_LIMIT` (200) attempts were started in the last 24 hours. An attempt runs inside the API process: when the API starts, attempts still queued or running are marked failed with code `interrupted` (they do not count against the limits), so run one API process per database (`--workers 1`).
 
-The Bedrock adapter for the tool loop (`bedrock_converse.py`) is not in the repository yet: with `INVESTIGATOR_MODE=agent`, `INVESTIGATOR_PROVIDER=bedrock` answers 503 "provider not configured". Until it exists, Bedrock works only on the older one-call path, `INVESTIGATOR_MODE=single` (attempts in memory). To use it:
+### Tool loop on Bedrock (`INVESTIGATOR_MODE=agent`, the default)
+
+`INVESTIGATOR_PROVIDER=bedrock` runs the tool loop on Bedrock Converse (`investigator/bedrock_converse.py`). These are real, billed model calls. Settings:
+
+- `INVESTIGATOR_MODEL_ID`: default `us.anthropic.claude-haiku-5-5`, the US inference profile of Claude Haiku 5.5 ([AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html)). `aws bedrock list-inference-profiles --region <region>` lists what your account can call.
+- `AWS_REGION`: default `us-east-1`.
+- Credentials: `AWS_BEARER_TOKEN_BEDROCK` (a Bedrock API key; steps 2 and 4 below) or any credentials of the default AWS chain.
+
+Check the account before starting the API. The first call compiles the strict tool schemas and can take about 90 s:
+
+```powershell
+$env:AWS_REGION = 'us-east-1'; $env:AWS_BEARER_TOKEN_BEDROCK = '<key>'
+```
+
+```powershell
+uv run --project backend --locked python scripts/investigator_smoke.py
+```
+
+It makes one bare forced `submit_findings` call, then a warm-up and a full investigation of a stored TOOL-03 trace (no database), and prints stop reasons, counters, tokens and latency, never prompts or payloads. Exit codes: 0 ok, 3 credentials, 4 no access to the model (model access, the Anthropic use-case form, or the AWS Marketplace subscription), 5 model or region wrong, 6 throttled, 7 timeout or unavailable, 1 other. `--only bare` or `--only agent` runs one part.
+
+With `INVESTIGATOR_PROVIDER=bedrock` the API warms the schemas up when it starts and every 12 hours (log line `investigator warm-up: ok=... latency_ms=... cold=...`); an investigation started meanwhile stays queued until the warm-up ends.
+
+### One-call path on Bedrock (`INVESTIGATOR_MODE=single`)
+
+The older path (attempts in memory) reads `BEDROCK_MODEL_ID` and needs `AWS_REGION`. To use it:
 
 1. In the Bedrock console, pick a region where your model supports the Converse API and structured outputs (the model card lists both). That is `AWS_REGION`.
 2. Open the model in the Bedrock model catalog and complete any access step it shows (Anthropic models ask for a one-time use-case form). Without it, calls fail with `AccessDeniedException` (smoke exit 4).

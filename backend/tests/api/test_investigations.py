@@ -548,25 +548,61 @@ class ProviderConfigTests(unittest.TestCase):
         self.assertEqual(steps[1]["args"]["status"], "ERROR")
         self.assertEqual(named, {"kind": "scripted", "name": "stub-scripted-loop", "model_id": "scripted-1", "region": None})
 
-    def test_bedrock_without_its_adapter_is_503_provider_not_configured(self):
-        with mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "bedrock"}, clear=True):
-            response = self.client.post(BASE)
+    def test_bedrock_is_the_converse_tool_loop_adapter(self):
+        from agent_debugger_api.investigator import bedrock_converse
+
+        answer = {
+            "output": {"message": {"role": "assistant", "content": [
+                {"toolUse": {"toolUseId": "s", "name": "submit_findings", "input": output_dict()}}
+            ]}},
+            "stopReason": "tool_use",
+            "usage": {"inputTokens": 900, "outputTokens": 40, "cacheReadInputTokens": 0, "cacheWriteInputTokens": 800},
+        }
+        client = mock.Mock()
+        client.converse.return_value = answer
+        env = {"INVESTIGATOR_PROVIDER": "bedrock", "AWS_REGION": "us-west-2"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(bedrock_converse, "make_client", return_value=client):
             named = self.client.get("/api/v1/projects/default/investigator")
+            body = self.finished(self.client.post(BASE))
+        self.assertEqual(
+            named.json(),
+            {"kind": "bedrock", "name": "bedrock", "model_id": bedrock_converse.DEFAULT_MODEL_ID, "region": "us-west-2"},
+        )
+        self.assertEqual((body["status"], body["outcome"]), ("completed", "no_issue_found"))
+        self.assertEqual((body["provider"]["kind"], body["input_tokens"], body["cache_write_tokens"]), ("bedrock", 900, 800))
+        client.converse.assert_called_once()
+
+    def test_a_bedrock_client_that_cannot_be_built_is_503_provider_not_configured(self):
+        from agent_debugger_api.investigator import bedrock_converse
+
+        with mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "bedrock"}, clear=True), mock.patch.object(
+            bedrock_converse, "make_client", side_effect=ValueError("secret-setting-value")
+        ):
+            response = self.client.post(BASE)
         self.assertEqual(response.status_code, 503)
         self.assertIn("provider not configured", response.json()["detail"])
-        self.assertEqual(named.status_code, 503)
+        self.assertNotIn("secret-setting-value", response.text)
         self.assertEqual(self.attempts.history, [])
 
-    def test_bedrock_uses_the_adapter_module_once_it_exists(self):
-        import sys
-        import types
+    def test_an_investigation_waits_for_a_warm_up_before_its_loop_starts(self):
+        order = []
+        gate = mock.Mock()
+        gate.wait.side_effect = lambda: order.append("wait")
+        engine = mock.Mock()
+        engine.run.side_effect = lambda attempt: order.append("run")
+        self.assertTrue(investigations.RUNNING.acquire(blocking=False))
+        investigations._work(engine, object(), gate)
+        self.assertEqual(order, ["wait", "run"])
+        self.assertTrue(investigations.RUNNING.acquire(blocking=False))  # the slot was freed
+        investigations.RUNNING.release()
 
-        adapter = types.ModuleType("agent_debugger_api.investigator.bedrock_converse")
-        adapter.provider_from_env = lambda env: ScriptedToolLoopProvider([submit(output_dict())])
-        name = "agent_debugger_api.investigator.bedrock_converse"
-        with mock.patch.dict(sys.modules, {name: adapter}), mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "bedrock"}, clear=True):
-            body = self.finished(self.client.post(BASE))
-        self.assertEqual((body["status"], body["outcome"]), ("completed", "no_issue_found"))
+    def test_the_gate_of_the_app_is_handed_to_the_worker(self):
+        gate = mock.Mock()
+        app.state.investigator_warm_up = gate
+        self.addCleanup(lambda: app.state._state.pop("investigator_warm_up", None))
+        body = self.finished(self.client.post(BASE))
+        self.assertEqual(body["status"], "completed")
+        gate.wait.assert_called_once_with()
 
     def test_a_bad_provider_or_mode_is_503_without_echoing_it(self):
         for setting in ("INVESTIGATOR_PROVIDER", "INVESTIGATOR_MODE"):

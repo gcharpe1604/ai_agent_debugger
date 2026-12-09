@@ -10,8 +10,7 @@
 
 `bedrock` means a different adapter in each mode. In `single` it is the
 one-call `bedrock_provider.py`. In `agent` it is the Converse tool-loop adapter
-(`bedrock_converse.py`, spec §10.2), which is not in the repository yet:
-choosing it raises `ProviderNotConfigured` until the module exists. The
+(`bedrock_converse.py`, spec §10.2; model from INVESTIGATOR_MODEL_ID). The
 Anthropic Messages adapter (spec §10.3) is deferred and has no hook here.
 """
 
@@ -121,9 +120,11 @@ def loop_provider_from_env(environ: Mapping[str, str] | None = None) -> ToolLoop
     if choice == "scripted":
         return ScriptedReader()
     if choice == "bedrock":
+        from . import bedrock_converse  # imported here: boto3 loads only when Bedrock is chosen
+
         try:
-            from . import bedrock_converse  # spec §10.2; not built yet
-        except ImportError:
-            raise ProviderNotConfigured("the bedrock tool-loop adapter is not installed") from None
-        return bedrock_converse.provider_from_env(env)
+            return bedrock_converse.provider_from_env(env)
+        except Exception as error:  # e.g. a region name boto3 refuses
+            # The type only: the message can repeat a setting's value.
+            raise ProviderNotConfigured(f"the bedrock client could not be built ({type(error).__name__})") from None
     raise ProviderNotConfigured("INVESTIGATOR_PROVIDER must be 'bedrock' or 'scripted'")

@@ -257,9 +257,15 @@ def step_view(number: int, step: StepRecord) -> dict[str, Any]:
     }
 
 
-def _work(engine: AgentInvestigator, attempt: AnalysisAttempt) -> None:
-    """The worker thread: run the attempt, then free the slot whatever happened."""
+def _work(engine: AgentInvestigator, attempt: AnalysisAttempt, warm_up=None) -> None:
+    """The worker thread: run the attempt, then free the slot whatever happened.
+
+    A schema warm-up in progress is waited for first (spec §10.4). The loop's 90 s start
+    inside `engine.run`, so the wait is not part of them.
+    """
     try:
+        if warm_up is not None:
+            warm_up.wait()
         engine.run(attempt)
     except Exception as error:
         # Only the type: a database error's text can repeat the rows it was writing.
@@ -271,6 +277,7 @@ def _work(engine: AgentInvestigator, attempt: AnalysisAttempt) -> None:
 @router.post("/projects/{project}/runs/{trace_id}/investigations", status_code=status.HTTP_202_ACCEPTED)
 async def create_investigation(
     trace_id: TraceId,
+    request: Request,
     pid: UUID = Depends(project_id),
     mode: str = Depends(get_mode),
     store: TraceStore = Depends(get_trace_store),
@@ -298,7 +305,8 @@ async def create_investigation(
             return {"attempt_id": str(attempt.attempt_id)}
         agent = AgentInvestigator(_OneTrace(trace), provider, attempts)
         attempt = await _stored(agent.create, pid, trace_id)
-        threading.Thread(target=_work, args=(agent, attempt), name=f"investigation-{attempt.attempt_id}", daemon=True).start()
+        warm_up = getattr(request.app.state, "investigator_warm_up", None)
+        threading.Thread(target=_work, args=(agent, attempt, warm_up), name=f"investigation-{attempt.attempt_id}", daemon=True).start()
         handed_over = True
         return {"attempt_id": str(attempt.attempt_id)}
     finally:
