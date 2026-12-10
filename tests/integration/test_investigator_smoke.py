@@ -234,7 +234,7 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(
             verbose[4],
             f"candidate 1: claim_type=suspected_origin priority=MEDIUM suspicious_span_id={PLAN} overview=yes tool=no "
-            "-> rejected codes=['unseen_span(rejected)']",
+            "-> rejected codes=['unsupported_suspicion(rejected)']",
         )
         self.assertEqual(len(verbose), 6)
         for text in (QUOTE, EXPLANATION, SECRET, "model text"):

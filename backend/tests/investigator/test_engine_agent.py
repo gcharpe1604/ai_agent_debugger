@@ -51,6 +51,7 @@ from tests.investigator.factories import (
     read,
     retry_trace,
     sid,
+    span,
 )
 from tests.investigator.test_loop import FakeClock, call, said, submit, turn
 
@@ -195,6 +196,80 @@ class LifecycleTests(AgentCase):
         self.assertEqual((first.outcome, second.outcome), ("insufficient_evidence", "findings"))
 
 
+CACHE = (10, 11, 12)  # OK siblings of the reserve call; the overview shows them as one "×3" line, without IDs
+RESERVE_DESCRIPTION = "reserve_inventory rejected quantity 0"
+
+
+def overview_trace() -> list:
+    records = [
+        record.model_copy(update={"status_description": RESERVE_DESCRIPTION}) if record.span_id == sid(RESERVE) else record
+        for record in failed_tool_trace()
+    ]
+    return records + [span(number, AGENT, start=7 + n, span_name=f"cache.get {n}") for n, number in enumerate(CACHE, 1)]
+
+
+class OverviewSeenTests(AgentCase):
+    """The overview is text the model read: the spans it shows are seen, its status descriptions quotable."""
+
+    records = staticmethod(overview_trace)
+
+    def run_traced(self, *script):
+        traced = []
+        attempt = self.run_attempt(*script, on_grounded=traced.append)
+        return attempt, traced[0]
+
+    def test_the_overview_is_ledger_call_0_with_every_span_it_shows(self):
+        _, traced = self.run_traced(submit(ABSTAIN))
+        (overview_call,) = traced.ledger.calls
+        self.assertEqual((overview_call.call_no, overview_call.tool), (0, "overview"))
+        self.assertEqual(set(overview_call.span_ids), {sid(n) for n in (ROOT, AGENT, PLAN, RESERVE)})
+        for number in (ORDER, *CACHE):  # "tool span-# ×2" and "tool cache.get # ×3" lines show no ID
+            self.assertFalse(traced.ledger.seen(sid(number)))
+        (text,) = traced.ledger.entries
+        self.assertEqual((text.call_no, text.span_id, text.field, text.text), (0, sid(RESERVE), "status_description", RESERVE_DESCRIPTION))
+
+    def test_a_flagged_spans_status_description_quoted_from_the_overview_is_kept(self):
+        quotes = output_dict(finding(evidence=[evidence(RESERVE), evidence(RESERVE, "status_description", quote="rejected quantity 0")]))
+        attempt = self.run_attempt(submit(quotes))  # no tool call at all
+        self.assertEqual((attempt.outcome, attempt.grounding_report), ("findings", ()))
+        self.assertEqual([(f.claim_type, f.priority) for f in attempt.findings], [("observed_failure", "HIGH")])
+
+    def test_a_quote_the_overview_did_not_show_is_quote_mismatch(self):
+        quotes = output_dict(finding(evidence=[evidence(RESERVE, "status_description", quote="rejected quantity 5")]))
+        attempt = self.run_attempt(submit(quotes))
+        self.assertEqual(attempt.grounding_report, (entry("quote_mismatch", kept=False),))
+
+    def test_an_overview_spans_payload_without_get_span_is_quote_mismatch(self):
+        quotes = output_dict(finding(evidence=[evidence(RESERVE), evidence(RESERVE, "input_payload", quote='"quantity":0')]))
+        attempt = self.run_attempt(submit(quotes))
+        self.assertEqual((attempt.outcome, attempt.grounding_report), ("insufficient_evidence", (entry("quote_mismatch", kept=False),)))
+        # The same quote once get_span returned the payload is kept.
+        attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(quotes))
+        self.assertEqual((attempt.outcome, attempt.grounding_report), ("findings", ()))
+
+    def test_a_span_neither_the_overview_nor_a_tool_showed_is_unseen_span(self):
+        cases = {
+            "suspect": finding(suspicious_span_id=sid(CACHE[0])),
+            "evidence": finding(evidence=[evidence(RESERVE), evidence(CACHE[1])]),
+            "relation endpoint": finding(relations=[{"kind": "parent_of", "from_span_id": sid(AGENT), "to_span_id": sid(CACHE[2])}]),
+        }
+        for name, candidate in cases.items():
+            with self.subTest(name):
+                attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(output_dict(candidate)))
+                self.assertEqual((attempt.outcome, attempt.findings), ("insufficient_evidence", ()))
+                self.assertEqual(attempt.grounding_report, (entry("unseen_span", kept=False),))
+
+    def test_a_failed_tool_call_shows_the_model_nothing(self):
+        # get_span on a span that does not exist is an error result; the ledger has only the overview.
+        attempt, traced = self.run_traced(
+            turn(call("x", "get_span", span_id=MISSING, fields=["status"], offset=None)),
+            submit(output_dict(finding(suspicious_span_id=sid(CACHE[0])))),
+        )
+        self.assertEqual(attempt.tool_calls, 1)
+        self.assertEqual([c.tool for c in traced.ledger.calls], ["overview"])
+        self.assertEqual(attempt.grounding_report, (entry("unseen_span", kept=False),))
+
+
 class FailedToolTraceTests(AgentCase):
     """TOOL-03's shape: the plan asks for quantity 0, the reserve call fails, the run fails."""
 
@@ -228,9 +303,9 @@ class FailedToolTraceTests(AgentCase):
         self.assertEqual(attempt.limitations, ())
         self.assertEqual((attempt.turns, attempt.tool_calls), (3, 2))
 
-    def test_a_true_claim_about_a_span_no_tool_returned_is_unseen_span_and_insufficient_evidence(self):
-        # The plan's output really holds "quantity":0, and the overview names the plan span.
-        # The model only fetched the reserve span.
+    def test_a_true_claim_quoting_the_payload_of_a_span_only_the_overview_showed_is_quote_mismatch(self):
+        # The plan's output really holds "quantity":0, and the overview names the plan span, so it is
+        # seen; but no tool returned its output. The model only fetched the reserve span.
         self.assertIn('"quantity":0', PLAN_OUTPUT)
         cites_the_plan = output_dict(
             finding(
@@ -245,26 +320,13 @@ class FailedToolTraceTests(AgentCase):
         )
         attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(cites_the_plan))
         self.assertEqual((attempt.status, attempt.outcome, attempt.findings), ("completed", "insufficient_evidence", ()))
-        self.assertEqual(attempt.grounding_report, (entry("unseen_span", kept=False),))
+        self.assertEqual(attempt.grounding_report, (entry("quote_mismatch", kept=False),))
         self.assertEqual((attempt.candidate_count, attempt.has_failure_findings), (1, False))
 
         # The same submit after the plan span was fetched too is kept.
         attempt = self.run_attempt(turn(fetch("g", RESERVE), fetch("p", PLAN)), submit(cites_the_plan))
         self.assertEqual((attempt.outcome, attempt.grounding_report), ("findings", ()))
         self.assertEqual([f.priority for f in attempt.findings], ["HIGH"])
-
-    def test_an_unseen_suspect_and_an_unseen_relation_endpoint_are_unseen_span(self):
-        cases = {
-            "suspect": finding(suspicious_span_id=sid(ORDER)),
-            "relation endpoint": finding(
-                relations=[{"kind": "parent_of", "from_span_id": sid(AGENT), "to_span_id": sid(RESERVE)}]
-            ),
-        }
-        for name, candidate in cases.items():
-            with self.subTest(name):
-                attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(output_dict(candidate)))
-                self.assertEqual((attempt.outcome, attempt.findings), ("insufficient_evidence", ()))
-                self.assertEqual(attempt.grounding_report, (entry("unseen_span", kept=False),))
 
     def test_a_span_that_is_not_in_the_trace_is_unknown_span(self):
         attempt = self.run_attempt(turn(fetch("g", RESERVE)), submit(output_dict(finding(evidence=[evidence(15)]))))
@@ -287,20 +349,12 @@ class FailedToolTraceTests(AgentCase):
         self.assertEqual((attempt.outcome, attempt.findings), ("insufficient_evidence", ()))
         self.assertEqual(attempt.grounding_report, (entry("quote_mismatch", kept=False),))
 
-    def test_a_failed_tool_call_shows_the_model_nothing(self):
-        # get_span on a span that does not exist is an error result; nothing becomes seen.
-        attempt = self.run_attempt(
-            turn(call("x", "get_span", span_id=MISSING, fields=["status"], offset=None)), submit(output_dict(finding()))
-        )
-        self.assertEqual(attempt.tool_calls, 1)
-        self.assertEqual(attempt.grounding_report, (entry("unseen_span", kept=False),))
-
     def test_kept_and_rejected_candidates_are_reported_by_index(self):
         attempt = self.run_attempt(
             turn(fetch("g", RESERVE), fetch("r", ROOT)),
             submit(
                 output_dict(
-                    finding(evidence=[evidence(PLAN)], suspicious_span_id=sid(PLAN)),  # 0: never fetched
+                    finding(evidence=[evidence(PLAN)], suspicious_span_id=sid(PLAN)),  # 0: seen in the overview, status OK
                     finding(),  # 1: kept
                     finding(  # 2: kept, capped
                         category="telemetry_incomplete",
@@ -321,7 +375,7 @@ class FailedToolTraceTests(AgentCase):
         self.assertEqual(
             attempt.grounding_report,
             (
-                entry("unseen_span", kept=False, index=0),
+                entry("no_failure_evidence", kept=False, index=0),
                 entry("clamped_claim_priority", kept=True, index=2),
                 entry("quote_mismatch", kept=False, index=3),
             ),

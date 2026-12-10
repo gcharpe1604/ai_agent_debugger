@@ -46,7 +46,7 @@ from ..db.models import (
 )
 from .attempts import INTERRUPTED, AnalysisAttempt, IllegalTransition, check_new, check_update
 from .grounding import REPORT_CODES, GroundedFinding, GroundingReportEntry, keeps_candidate
-from .ledger import LedgerText
+from .ledger import OVERVIEW_CALL_NO, OVERVIEW_TOOL, LedgerText
 from .loop import StepRecord
 from .schema import SUBMIT_FINDINGS, EvidenceRef, Relation
 
@@ -178,14 +178,18 @@ def _ledger_rows(attempt_id: UUID, steps: Sequence[StepRecord], ledger: Sequence
     by_call = {step.call_no: (number, step) for number, step in enumerate(steps, 1) if step.call_no is not None}
     rows = []
     for text in ledger:
-        if text.call_no not in by_call:
+        if text.call_no == OVERVIEW_CALL_NO:  # the triage overview: before step 1, no step row of its own
+            step_no, call_id = 0, OVERVIEW_TOOL
+        elif text.call_no in by_call:
+            step_no, step = by_call[text.call_no]
+            call_id = step.call_id or ""
+        else:
             raise ValueError("a ledger text belongs to a tool call that is not in the step log")
-        step_no, step = by_call[text.call_no]
         rows.append(
             {
                 "attempt_id": attempt_id,
                 "step_no": step_no,
-                "call_id": _clean(step.call_id or ""),
+                "call_id": _clean(call_id),
                 "span_id": text.span_id,
                 "field": text.field,
                 "offset_start": text.offset_start,

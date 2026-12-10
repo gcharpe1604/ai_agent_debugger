@@ -97,6 +97,7 @@ class FlaggedRow:
     # The content hash (12 hex) of the version `status_description` was taken
     # from, for a conflicted span; None otherwise.
     description_hash: str | None = None
+    description_cut: bool = False  # status_description was cut and ends with the overview's "…"
 
     @property
     def shown_span_ids(self) -> tuple[str, ...]:
@@ -127,6 +128,19 @@ class Overview:
     notice: tuple[str, ...]
     truncated: bool  # a cap removed something
     skeleton_span_ids: tuple[str, ...] = ()  # spans with a line of their own among `skeleton`, in line order
+
+    @property
+    def ledger_descriptions(self) -> tuple[tuple[str, str | None, str], ...]:
+        """(span_id, content_hash, text) of every flagged row's status_description, as rendered.
+
+        A description cut at `max_description` loses the "…" the overview appended:
+        that character is the overview's, not the agent's.
+        """
+        return tuple(
+            (row.span_id, row.description_hash, row.status_description[:-1] if row.description_cut else row.status_description)
+            for row in self.flagged
+            if row.status_description
+        )
 
     @property
     def shown_span_ids(self) -> tuple[str, ...]:
@@ -364,21 +378,23 @@ def _flags(index: TraceIndex, limits: OverviewLimits) -> list[_Flag]:
     return flags
 
 
-def _status_description(index: TraceIndex, span_id: str, limit: int) -> tuple[str, str | None]:
-    """The description a row shows, and the 12-hex hash of its version when the span is conflicted."""
+def _status_description(index: TraceIndex, span_id: str, limit: int) -> tuple[str, str | None, bool]:
+    """The description a row shows, the 12-hex hash of its version when the span is conflicted, and whether it was cut."""
     versions = index.versions(span_id)
     failed = [v for v in versions if v.record.status_code is StatusCode.ERROR]
     source = next((v for v in failed + list(versions) if v.record.status_description), None)
     if source is None:
-        return "", None
+        return "", None, False
     content_hash = source.content_hash[:HASH_PREFIX] if index.is_conflicted(span_id) else None
-    return _one_line(source.record.status_description, limit), content_hash
+    full = _one_line(source.record.status_description, len(source.record.status_description))
+    shown = _one_line(source.record.status_description, limit)
+    return shown, content_hash, shown != full
 
 
 def _row(index: TraceIndex, rank: int, flag: _Flag, limits: OverviewLimits) -> FlaggedRow:
     record = index.span(flag.span_id)
     reasons = list(flag.reasons)
-    description, description_hash = _status_description(index, flag.span_id, limits.max_description)
+    description, description_hash, description_cut = _status_description(index, flag.span_id, limits.max_description)
     if index.is_conflicted(flag.span_id):
         reasons.append(f"{len(index.versions(flag.span_id))} conflicting versions stored")
     return FlaggedRow(
@@ -394,6 +410,7 @@ def _row(index: TraceIndex, rank: int, flag: _Flag, limits: OverviewLimits) -> F
         reasons=tuple(reasons),
         status_description=description,
         description_hash=description_hash,
+        description_cut=description_cut,
     )
 
 

@@ -131,6 +131,8 @@ class AgentInvestigator:
             step = "triage_failed"
             overview = build_overview(index)
             ledger = Ledger()
+            # The overview is text the model reads: its span IDs and status descriptions count as seen.
+            ledger.record_overview(overview.shown_span_ids, overview.ledger_descriptions)
             attempt = self._save(attempt, status="running", started_at=self._now_ns())
 
             step = "loop_failed"

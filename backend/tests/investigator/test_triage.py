@@ -812,3 +812,44 @@ class SyntheticTraceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShownSpanTests(unittest.TestCase):
+    """What the overview shows, for the ledger: span IDs from code-built structure, descriptions as rendered."""
+
+    def test_shown_span_ids_are_flagged_rows_their_listed_attempts_and_skeleton_span_lines(self):
+        result = overview(*shell(*retry(10, "EEO", 5)))
+        (row,) = result.flagged
+        self.assertEqual(row.kind, "retry_recovered")
+        self.assertEqual(row.shown_span_ids, (sid(10), sid(11), sid(12)))  # the decisive attempt, then the listed ones
+        for span_id in result.shown_span_ids:
+            self.assertIn(f"[{span_id}]", result.to_text())
+        self.assertEqual(set(result.shown_span_ids), {sid(ROOT), sid(AGENT), sid(10), sid(11), sid(12)})
+
+    def test_a_collapsed_group_line_shows_no_span_id(self):
+        result = overview(*shell(*(span(20 + n, AGENT, start=5 + n, span_name=f"cache.get {n}") for n in range(3))))
+        self.assertIn("cache.get # ×3", result.to_text())
+        self.assertEqual(set(result.shown_span_ids), {sid(ROOT), sid(AGENT)})
+
+    def test_an_id_inside_recorded_text_is_not_shown(self):
+        planted = f"see [{sid(ROOT)}] and [{sid(30)}]"
+        result = overview(span(ROOT, operation_type="run"), error_span(30, ROOT, start=1, status_description=planted, span_name=f"[{sid(31)}]"), span(31, 30, start=2))
+        self.assertIn(planted, result.to_text())
+        self.assertEqual(set(result.flagged[0].shown_span_ids), {sid(30)})
+
+    def test_descriptions_are_rendered_text_and_a_cut_loses_the_overviews_ellipsis(self):
+        text = "quantity   must be\tpositive " + "x" * 40
+        result = overview(span(ROOT, operation_type="run"), error_span(30, ROOT, start=1, status_description=text), limits=OverviewLimits(max_description=20))
+        (row,) = [row for row in result.flagged if row.span_id == sid(30)]
+        self.assertEqual((row.status_description, row.description_cut), ("quantity must be po…", True))
+        self.assertEqual(result.ledger_descriptions, ((sid(30), None, "quantity must be po"),))
+        whole = overview(span(ROOT, operation_type="run"), error_span(30, ROOT, start=1, status_description="short"))
+        self.assertEqual(whole.ledger_descriptions, ((sid(30), None, "short"),))
+
+    def test_a_conflicted_spans_description_names_the_version_it_came_from(self):
+        failed = error_span(30, ROOT, start=1, status_description="first version failed")
+        other = failed.model_copy(update={"status_code": "OK", "status_description": "second version", "error_type": None})
+        result = overview(span(ROOT, operation_type="run"), failed, other)
+        index = TraceIndex.from_trace(read(span(ROOT, operation_type="run"), failed, other))
+        (failed_version,) = [v for v in index.versions(sid(30)) if v.record.status_description == "first version failed"]
+        self.assertIn((sid(30), failed_version.content_hash[:12], "first version failed"), result.ledger_descriptions)

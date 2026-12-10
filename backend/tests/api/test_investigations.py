@@ -207,13 +207,14 @@ class PostAndPollTests(RouteCase):
         self.assertEqual(self.client.get(BASE + "/latest").json(), second)
 
     def test_a_rejected_candidate_is_a_code_not_a_finding(self):
-        unseen = finding(suspicious_span_id=sid(PLAN), evidence=[evidence(PLAN)])
+        no_failure = finding(suspicious_span_id=sid(PLAN), evidence=[evidence(PLAN)])  # the overview shows it; status OK
         fabricated = finding(suspicious_span_id=sid(99), evidence=[evidence(99)])
-        # Only the reserve span is read: a search for "quantity" would return the plan span too.
-        self.provider = ScriptedToolLoopProvider([turn(fetch("g", RESERVE)), submit(output_dict(grounded(), unseen, fabricated))])
+        self.provider = ScriptedToolLoopProvider([turn(fetch("g", RESERVE)), submit(output_dict(grounded(), no_failure, fabricated))])
         body = self.investigate()
         self.assertEqual((body["outcome"], body["candidate_count"], len(body["findings"])), ("findings", 3, 1))
-        self.assertEqual(body["rejected"], [{"candidate_index": 1, "code": "unseen_span"}, {"candidate_index": 2, "code": "unknown_span"}])
+        self.assertEqual(
+            body["rejected"], [{"candidate_index": 1, "code": "no_failure_evidence"}, {"candidate_index": 2, "code": "unknown_span"}]
+        )
 
     def test_an_adjustment_is_reported_beside_the_kept_finding(self):
         capped = finding(category="telemetry_incomplete", claim_type="completeness", suspicious_span_id=None, priority="MEDIUM")
