@@ -6,7 +6,7 @@ import unittest
 
 from agent_debugger_api.investigator.bedrock_converse import BedrockToolLoopProvider
 from agent_debugger_api.investigator.loop import LOOP_TOOLS
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V3
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V4
 from agent_debugger_api.investigator.provider import (
     Message,
     ProviderError,
@@ -70,7 +70,7 @@ class WarmUpCallTests(unittest.TestCase):
         provider = ScriptedToolLoopProvider([CUT])
         warm_up(provider)
         (request,) = provider.requests
-        self.assertEqual(request.system, INSTRUCTIONS_V3)
+        self.assertEqual(request.system, INSTRUCTIONS_V4)
         self.assertEqual(request.messages, (Message("user", (Text(WARM_UP_TEXT),)),))
         self.assertIs(request.tools, LOOP_TOOLS)  # the same objects a real turn sends
         self.assertEqual(len(request.tools), 6)
@@ -84,7 +84,7 @@ class WarmUpCallTests(unittest.TestCase):
         self.assertEqual([tool["toolSpec"]["name"] for tool in call["toolConfig"]["tools"]], [tool.name for tool in LOOP_TOOLS])
         self.assertTrue(all(tool["toolSpec"]["strict"] is True for tool in call["toolConfig"]["tools"]))
         self.assertEqual(call["toolConfig"]["toolChoice"], {"tool": {"name": SUBMIT_FINDINGS}})
-        self.assertEqual(call["system"][0], {"text": INSTRUCTIONS_V3})
+        self.assertEqual(call["system"][0], {"text": INSTRUCTIONS_V4})
         self.assertEqual(call["inferenceConfig"]["maxTokens"], 16)
         self.assertEqual(call["additionalModelRequestFields"], {"thinking": {"type": "disabled"}})
         self.assertEqual((result.ok, result.stop_reason), (True, "max_tokens"))

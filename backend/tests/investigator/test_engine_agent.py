@@ -22,7 +22,7 @@ from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator
 from agent_debugger_api.investigator.grounding import PAYLOAD_LIMITATION, GroundingReportEntry
 from agent_debugger_api.investigator.loop import BUDGET_MESSAGE, Budgets
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V3
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V4
 from agent_debugger_api.investigator.provider import (
     ProviderError,
     ScriptedToolLoopProvider,
@@ -142,7 +142,7 @@ class LifecycleTests(AgentCase):
         )
         self.assertEqual(self.attempts.statuses, ["pending", "running", "completed"])
         self.assertEqual((attempt.status, attempt.outcome, attempt.failure_code), ("completed", "findings", None))
-        self.assertEqual((attempt.mode, attempt.prompt_version), ("bounded_read_only", "agent-v3"))
+        self.assertEqual((attempt.mode, attempt.prompt_version), ("bounded_read_only", "agent-v4"))
         self.assertEqual((attempt.provider_name, attempt.model_id), ("stub-scripted-loop", "scripted-1"))
         self.assertEqual((attempt.snapshot_json, attempt.snapshot_hash), (None, None))  # the evidence is the ledger
         self.assertEqual((attempt.turns, attempt.tool_calls, attempt.provider_calls), (2, 1, 2))
@@ -157,7 +157,7 @@ class LifecycleTests(AgentCase):
         self.run_attempt(submit(ABSTAIN))
         (request,) = self.provider.requests
         overview = build_overview(TraceIndex.from_trace(read(*failed_tool_trace()))).to_text()
-        self.assertEqual(request.system, INSTRUCTIONS_V3)
+        self.assertEqual(request.system, INSTRUCTIONS_V4)
         self.assertEqual([message.blocks for message in request.messages], [(Text(overview),)])
 
     def test_a_submit_with_no_findings_completes_with_the_models_verdict(self):
@@ -591,7 +591,7 @@ class PersistenceTests(AgentCase):
         engine = self.engine(submit(ABSTAIN))
         pending = engine.create(PROJECT_A, TRACE_1)
         self.assertEqual((pending.status, pending.mode, pending.started_at), ("pending", "bounded_read_only", None))
-        self.assertEqual((pending.provider_name, pending.prompt_version), ("stub-scripted-loop", "agent-v3"))
+        self.assertEqual((pending.provider_name, pending.prompt_version), ("stub-scripted-loop", "agent-v4"))
         self.assertEqual(self.attempts.get(pending.attempt_id), pending)
         self.assertEqual((self.provider.requests, self.attempts.statuses), ([], ["pending"]))
 

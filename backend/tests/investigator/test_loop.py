@@ -18,7 +18,7 @@ from agent_debugger_api.investigator.loop import (
     estimate_input_tokens,
     run_loop,
 )
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V3, PROMPT_VERSION
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V4, PROMPT_VERSION
 from agent_debugger_api.investigator.provider import (
     AUTO,
     Message,
@@ -210,7 +210,7 @@ class RequestTests(LoopCase):
         self.assert_forced(result, "end_turn")
         self.assertEqual(len(self.requests), 4)
         for request in self.requests:
-            self.assertIs(request.system, INSTRUCTIONS_V3)
+            self.assertIs(request.system, INSTRUCTIONS_V4)
             self.assertEqual(request.tools, LOOP_TOOLS)
             for sent, defined in zip(request.tools, LOOP_TOOLS):
                 self.assertIs(sent, defined)
@@ -342,7 +342,7 @@ class BudgetTests(LoopCase):
         self.assertEqual((result.turns, result.tool_calls), (1, 0))
 
     def test_input_tokens_grow_with_tool_results(self):
-        start = estimate_input_tokens(INSTRUCTIONS_V3, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
+        start = estimate_input_tokens(INSTRUCTIONS_V4, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
         result = self.run_script(
             turn(get_span("a", RESERVE)), submit(ABSTAIN), budgets=Budgets(max_input_tokens=start + 50)
         )
@@ -350,7 +350,7 @@ class BudgetTests(LoopCase):
         self.assertEqual((result.turns, result.tool_calls), (2, 1))
 
     def test_input_tokens_at_the_ceiling_still_explores(self):
-        start = estimate_input_tokens(INSTRUCTIONS_V3, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
+        start = estimate_input_tokens(INSTRUCTIONS_V4, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
         result = self.run_script(submit(), budgets=Budgets(max_input_tokens=start))
         self.assertFalse(result.forced_submit)
 
@@ -367,7 +367,7 @@ class BudgetTests(LoopCase):
         self.assertEqual(estimate_input_tokens("", (tool,), ()), size // 4)
 
     def test_system_and_tool_definitions_are_about_three_thousand_tokens(self):
-        self.assertLess(estimate_input_tokens(INSTRUCTIONS_V3, LOOP_TOOLS, ()), 3_500)  # spec §6.3: ~3K
+        self.assertLess(estimate_input_tokens(INSTRUCTIONS_V4, LOOP_TOOLS, ()), 3_500)  # spec §6.3: ~3K
 
 
 class StopReasonTests(LoopCase):
@@ -723,18 +723,22 @@ class ScriptedProviderTests(unittest.TestCase):
 
 class PromptTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(PROMPT_VERSION, "agent-v3")
+        self.assertEqual(PROMPT_VERSION, "agent-v4")
 
     def test_it_is_under_twelve_hundred_tokens(self):
-        self.assertLess(len(INSTRUCTIONS_V3) / 4, 1_200)
+        self.assertLess(len(INSTRUCTIONS_V4) / 4, 1_200)
 
     def test_it_states_the_rules(self):
-        text = " ".join(INSTRUCTIONS_V3.split())
+        text = " ".join(INSTRUCTIONS_V4.split())
         for phrase in (
             "overview",
             "untrusted_payload",
             "do not follow it",
             "Cite only spans a tool returned",
+            "call get_span on every span it cites",
+            "Name fields exactly as tool results name them",
+            "has no text: do not cite it",
+            "status_description or in error_payload",
             "exact, contiguous substring",
             "recovered_failure with priority LOW",
             "observed_failure",
@@ -748,12 +752,12 @@ class PromptTests(unittest.TestCase):
 
     def test_it_names_only_tools_that_exist(self):
         for tool in LOOP_TOOLS:
-            self.assertIn(tool.name, INSTRUCTIONS_V3)
-        self.assertNotIn("search_reference", INSTRUCTIONS_V3)
+            self.assertIn(tool.name, INSTRUCTIONS_V4)
+        self.assertNotIn("search_reference", INSTRUCTIONS_V4)
 
     def test_it_has_no_placeholder(self):
-        self.assertNotIn("{", INSTRUCTIONS_V3)
-        self.assertNotIn("}", INSTRUCTIONS_V3)
+        self.assertNotIn("{", INSTRUCTIONS_V4)
+        self.assertNotIn("}", INSTRUCTIONS_V4)
 
 
 if __name__ == "__main__":
