@@ -156,6 +156,24 @@ docker compose logs kafka-init     # lists agentdbg.traces.v1 and agentdbg.trace
 
 The investigator defaults to `INVESTIGATOR_MODE=agent` with `INVESTIGATOR_PROVIDER=scripted`: the tool loop runs with a scripted reader that lists the ERROR spans, reads the first one and abstains. No model is called. Attempts, their steps and the evidence ledger are stored in PostgreSQL, so run the migrations first (`uv run --project backend --locked alembic -c backend/alembic.ini upgrade head`, as in the durable setup above). `POST .../investigations` answers 202 with an `attempt_id`; read the result from `GET /api/v1/investigations/{attempt_id}` and the step log from `.../steps`. A request is refused with 429 while another investigation runs, or once `INVESTIGATOR_DAILY_USER_LIMIT` (20) or `INVESTIGATOR_DAILY_GLOBAL_LIMIT` (200) attempts were started in the last 24 hours. An attempt runs inside the API process: when the API starts, attempts still queued or running are marked failed with code `interrupted` (they do not count against the limits), so run one API process per database (`--workers 1`).
 
+### Tool loop on the Anthropic API (production provider)
+
+`INVESTIGATOR_PROVIDER=anthropic` runs the tool loop on the Anthropic Messages API (`investigator/anthropic_messages.py`). These are real, billed model calls. Settings: `ANTHROPIC_API_KEY` (read by the SDK); `INVESTIGATOR_MODEL_ID`, default `claude-haiku-5-5`. Check the key first:
+
+```powershell
+$env:ANTHROPIC_API_KEY = '<key>'
+```
+
+```powershell
+uv run --project backend --locked python scripts/investigator_smoke.py --provider anthropic --only bare --show-error
+```
+
+```powershell
+uv run --project backend --locked python scripts/investigator_smoke.py --provider anthropic
+```
+
+Exit codes: 0 ok, 3 key rejected or missing, 4 permission denied, 5 model not found or request rejected, 6 rate limited, 7 timeout, overloaded or unavailable, 1 other. `--show-error` adds, for a failed bare call only, the error class, HTTP status and the provider's message. With `INVESTIGATOR_PROVIDER=anthropic` the API runs the same warm-up as for Bedrock (below).
+
 ### Tool loop on Bedrock (`INVESTIGATOR_MODE=agent`, the default)
 
 `INVESTIGATOR_PROVIDER=bedrock` runs the tool loop on Bedrock Converse (`investigator/bedrock_converse.py`). These are real, billed model calls. Settings:

@@ -213,5 +213,165 @@ class AgentRunTests(unittest.TestCase):
         self.assertRegex(out, r"warm-up: ok=False latency_ms=\d+ cold=False stop_reason=None error_kind=rate_limited")
 
 
+# --- --provider anthropic, with a fake Messages API client ---------------------------------
+
+import json  # noqa: E402
+from types import SimpleNamespace as NS  # noqa: E402
+
+import anthropic  # noqa: E402
+import httpx2  # noqa: E402
+
+A_SECRET = "sk-ant-synthetic-0123456789"
+A_ENV = {"ANTHROPIC_API_KEY": A_SECRET}
+A_USAGE = dict(input_tokens=1200, output_tokens=40, cache_read_input_tokens=3000, cache_creation_input_tokens=1000)
+
+
+def a_answer(*uses, stop="tool_use", text=None):
+    content = [NS(type="text", text=text)] if text else []
+    content += [NS(type="tool_use", id=i, name=n, input=a) for i, n, a in uses]
+    return NS(content=content, stop_reason=stop, usage=NS(**A_USAGE))
+
+
+def a_results(kwargs):
+    return {
+        block["tool_use_id"]: json.loads(block["content"])
+        for message in kwargs["messages"]
+        for block in message["content"]
+        if block.get("type") == "tool_result"
+    }
+
+
+def a_failing_tool(kwargs):
+    (row,) = [row for row in a_results(kwargs)["t1"]["rows"] if row["operation_type"] == "tool"]
+    return row["span_id"]
+
+
+def a_read(kwargs):
+    return a_answer(("t2", "get_span", {"span_id": a_failing_tool(kwargs), "fields": ["status", "input", "error"], "offset": None}))
+
+
+def a_submit(kwargs):
+    converse = submit_the_failure({"messages": [{"content": [{"toolResult": {"toolUseId": "t1", "content": [{"json": a_results(kwargs)["t1"]}]}}]}]})
+    use = converse["output"]["message"]["content"][0]["toolUse"]
+    return a_answer((use["toolUseId"], use["name"], use["input"]))
+
+
+def a_error(cls, status):
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    return cls(f"provider text with {A_SECRET}", response=httpx2.Response(status, request=request), body=None)
+
+
+class AnthropicFake:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = []
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        item = self.answers.pop(0)
+        if callable(item):
+            item = item(kwargs)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+def a_run(argv=(), env=A_ENV, answers=()):
+    out = io.StringIO()
+    client = AnthropicFake(*answers)
+    with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+        investigator_smoke, "make_anthropic_client", return_value=client
+    ) as make, mock.patch.object(investigator_smoke, "make_client") as make_bedrock, contextlib.redirect_stdout(out):
+        code = investigator_smoke.main(list(argv))
+    make_bedrock.assert_not_called()
+    return code, out.getvalue(), client, make
+
+
+A_BARE = a_answer(("b", "submit_findings", ABSTAIN), text="model text")
+A_WARM = a_answer(stop="max_tokens")
+A_LIST = a_answer(("t1", "list_spans", {"operation_type": None, "status": "ERROR", "name_contains": None, "cursor": None}), text="model text")
+
+
+class AnthropicSmokeTests(unittest.TestCase):
+    def test_the_provider_comes_from_the_flag_or_the_environment_default_bedrock(self):
+        code, out, client, _ = a_run(["--provider", "anthropic", "--only", "bare"], answers=[A_BARE])
+        self.assertEqual(code, 0)
+        code, out, client, _ = a_run(["--only", "bare"], env={**A_ENV, "INVESTIGATOR_PROVIDER": "anthropic"}, answers=[A_BARE])
+        self.assertEqual((code, len(client.calls)), (0, 1))
+        code, _, bedrock, _ = run(["--only", "bare"], env={**ENV, "INVESTIGATOR_PROVIDER": "scripted"}, answers=[BARE])
+        self.assertEqual((code, len(bedrock.calls)), (0, 1))
+
+    def test_bare_call_is_forced_strict_and_thinking_off_and_prints_usage(self):
+        code, out, client, _ = a_run(["--provider", "anthropic", "--only", "bare"], answers=[A_BARE])
+        self.assertEqual(code, 0)
+        (call,) = client.calls
+        self.assertEqual(call["model"], "claude-haiku-5-5")
+        self.assertEqual(call["tool_choice"], {"type": "tool", "name": "submit_findings"})
+        self.assertEqual(call["thinking"], {"type": "disabled"})
+        self.assertEqual([(t["name"], t["strict"]) for t in call["tools"]], [("submit_findings", True)])
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "provider=anthropic model_id=claude-haiku-5-5 auth=ANTHROPIC_API_KEY")
+        self.assertRegex(lines[1], r"^bare: ok stop_reason=tool_use tool_called=True latency_ms=\d+$")
+        self.assertEqual(lines[2], "bare: input_tokens=1200 output_tokens=40 cache_read_input_tokens=3000 cache_creation_input_tokens=1000")
+        self.assertEqual(len(lines), 3)
+        self.assertNotIn(A_SECRET, out)
+        self.assertNotIn("model text", out)
+
+    def test_no_key_exits_3_without_a_call(self):
+        code, out, client, make = a_run(["--provider", "anthropic"], env={})
+        self.assertEqual((code, out.strip()), (3, "error: ANTHROPIC_API_KEY is not set"))
+        make.assert_not_called()
+
+    def test_each_failure_is_one_line_with_its_exit_code_and_no_provider_text(self):
+        cases = [
+            (a_error(anthropic.AuthenticationError, 401), 3, "key rejected"),
+            (a_error(anthropic.PermissionDeniedError, 403), 4, "permission denied"),
+            (a_error(anthropic.NotFoundError, 404), 5, "model not found"),
+            (a_error(anthropic.BadRequestError, 400), 5, "request rejected"),
+            (a_error(anthropic.RateLimitError, 429), 6, "rate limited"),
+            (a_error(anthropic.OverloadedError, 529), 7, "overloaded"),
+            (a_error(anthropic.InternalServerError, 500), 7, "unavailable"),
+            (anthropic.APITimeoutError(request=httpx2.Request("POST", "https://x")), 7, "timed out"),
+        ]
+        for error, exit_code, text in cases:
+            with self.subTest(type(error).__name__):
+                code, out, client, _ = a_run(["--provider", "anthropic"], answers=[error])
+                self.assertEqual((code, len(client.calls)), (exit_code, 1))
+                (line,) = out.splitlines()[1:]
+                self.assertIn(text, line)
+                self.assertNotIn("provider text", out)
+
+    def test_show_error_adds_class_status_and_the_provider_message_only(self):
+        code, out, _, _ = a_run(["--provider", "anthropic", "--show-error"], answers=[a_error(anthropic.BadRequestError, 400)])
+        self.assertEqual(code, 5)
+        last = out.splitlines()[-1]
+        self.assertEqual(last, f"provider error: class=BadRequestError status=400 message=provider text with {A_SECRET}")
+        self.assertNotIn(investigator_smoke.SMOKE_PROMPT, out)
+
+    def test_show_error_on_bedrock_reads_the_aws_error(self):
+        code, out, _, _ = run(["--show-error"], answers=[client_error("ValidationException")])
+        self.assertEqual(code, 5)
+        self.assertIn("provider error: class=ClientError status=None message=provider text with", out.splitlines()[-1])
+
+    def test_a_full_anthropic_run_on_the_fixture(self):
+        code, out, client, _ = a_run(["--provider", "anthropic"], answers=[A_BARE, A_WARM, A_LIST, a_read, a_submit])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(client.calls), 5)
+        for call in client.calls:
+            self.assertEqual(call["thinking"], {"type": "disabled"})
+        self.assertEqual(client.calls[1]["tool_choice"], {"type": "tool", "name": "submit_findings"})
+        self.assertIn("agent: status=completed outcome=findings failure_code=None failure_detail=None", out)
+        self.assertIn("agent: kept=[('observed_failure', 'HIGH')]", out)
+        for text in (A_SECRET, "model text", EXPLANATION, INSTRUCTIONS_V3[:40]):
+            self.assertNotIn(text, out)
+
+    def test_a_provider_failure_in_the_anthropic_run_exits_with_its_code(self):
+        code, out, _, _ = a_run(["--provider", "anthropic", "--only", "agent"], answers=[A_WARM, a_error(anthropic.AuthenticationError, 401)])
+        self.assertEqual(code, 3)
+        self.assertIn("failure_detail=auth", out)
+        self.assertIn("key rejected", out)  # the run keeps only the kind
+
+
 if __name__ == "__main__":
     unittest.main()

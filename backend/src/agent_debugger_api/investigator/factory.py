@@ -1,7 +1,7 @@
 """Pick the investigator provider from the environment.
 
     INVESTIGATOR_MODE      agent (default) | single
-    INVESTIGATOR_PROVIDER  agent:  scripted (default) | bedrock
+    INVESTIGATOR_PROVIDER  agent:  scripted (default) | anthropic | bedrock
                            single: scripted (default) | bedrock
 
 `agent` is the tool loop (`engine_agent.py`); `single` is the one-call path
@@ -10,8 +10,10 @@
 
 `bedrock` means a different adapter in each mode. In `single` it is the
 one-call `bedrock_provider.py`. In `agent` it is the Converse tool-loop adapter
-(`bedrock_converse.py`, spec §10.2; model from INVESTIGATOR_MODEL_ID). The
-Anthropic Messages adapter (spec §10.3) is deferred and has no hook here.
+(`bedrock_converse.py`, spec §10.2; model from INVESTIGATOR_MODEL_ID).
+`anthropic` (agent mode only) is the Messages API tool-loop adapter
+(`anthropic_messages.py`, spec §10.3; key from ANTHROPIC_API_KEY), the
+production provider until Bedrock is enabled on the AWS account.
 """
 
 from __future__ import annotations
@@ -127,4 +129,11 @@ def loop_provider_from_env(environ: Mapping[str, str] | None = None) -> ToolLoop
         except Exception as error:  # e.g. a region name boto3 refuses
             # The type only: the message can repeat a setting's value.
             raise ProviderNotConfigured(f"the bedrock client could not be built ({type(error).__name__})") from None
-    raise ProviderNotConfigured("INVESTIGATOR_PROVIDER must be 'bedrock' or 'scripted'")
+    if choice == "anthropic":
+        from . import anthropic_messages  # imported here: the SDK loads only when chosen
+
+        try:
+            return anthropic_messages.provider_from_env(env)
+        except Exception as error:  # e.g. no ANTHROPIC_API_KEY
+            raise ProviderNotConfigured(f"the anthropic client could not be built ({type(error).__name__})") from None
+    raise ProviderNotConfigured("INVESTIGATOR_PROVIDER must be 'anthropic', 'bedrock' or 'scripted'")

@@ -1,7 +1,7 @@
-"""Real Bedrock calls for the investigator tool loop. Costs a few cents; nothing is stored.
+"""Real model calls for the investigator tool loop (Bedrock or Anthropic). Costs a few cents; nothing is stored.
 
-    part 1 (bare)   one Converse call: the submit_findings tool with strict: true, forced by
-                    toolChoice. Prints stop reason, usage and latency.
+    part 1 (bare)   one call: the submit_findings tool with strict: true, forced by the tool
+                    choice, thinking disabled. Prints stop reason, usage and latency.
     part 2 (agent)  a schema warm-up, then one full AgentInvestigator run on the TOOL-03 trace
                     in scripts/fixtures/tool_03_trace.json (in-memory stores, no database).
                     Prints outcome, findings, grounding codes, turns, tool calls, tokens and latency.
@@ -11,12 +11,17 @@ Run from the repo root:
     uv run --project backend --locked python scripts/investigator_smoke.py
     uv run --project backend --locked python scripts/investigator_smoke.py --only bare
     uv run --project backend --locked python scripts/investigator_smoke.py --only agent
+    uv run --project backend --locked python scripts/investigator_smoke.py --provider anthropic --show-error
 
-Environment: AWS_BEARER_TOKEN_BEDROCK (a Bedrock API key, read by boto3) or any credentials of
-the default AWS chain; AWS_REGION (default us-east-1); INVESTIGATOR_MODEL_ID (default: the
+--provider bedrock | anthropic; default INVESTIGATOR_PROVIDER when it names one of them, else bedrock.
+
+Environment, bedrock: AWS_BEARER_TOKEN_BEDROCK (a Bedrock API key, read by boto3) or any credentials
+of the default AWS chain; AWS_REGION (default us-east-1); INVESTIGATOR_MODEL_ID (default: the
 Claude Haiku 5.5 US inference profile).
+Environment, anthropic: ANTHROPIC_API_KEY (read by the SDK); INVESTIGATOR_MODEL_ID (default claude-haiku-5-5).
 
-Never printed: the key, prompts, payloads, the model's text or findings, the provider's error message.
+Never printed: the key, prompts, payloads, the model's text or findings. The provider's error
+message only with --show-error, and only for a failed bare call: error class, HTTP status and message.
 
 Exit codes:
   0 ok              3 credentials rejected or missing   6 throttled
@@ -36,6 +41,7 @@ from pathlib import Path
 from agent_debugger_api.contracts import SpanRecord
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
 from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
+from agent_debugger_api.investigator import anthropic_messages
 from agent_debugger_api.investigator.bedrock_converse import (
     READ_TIMEOUT_S,
     THINKING_OFF,
@@ -72,21 +78,76 @@ MESSAGES = {
     "timeout": (7, "timed out: retry; the first call with strict tools can compile for up to ~90 s"),
     "unavailable": (7, "Bedrock unavailable: retry later"),
 }
+ANTHROPIC_MESSAGES = {
+    "AuthenticationError": (3, "key rejected or missing: set ANTHROPIC_API_KEY to a valid Claude API key"),
+    "auth": (3, "key rejected or not allowed to use this model: check ANTHROPIC_API_KEY and its workspace"),
+    "PermissionDeniedError": (4, "permission denied: the key's workspace or organization may not use this model"),
+    "NotFoundError": (5, "model not found: check INVESTIGATOR_MODEL_ID (claude-haiku-5-5)"),
+    "BadRequestError": (5, "request rejected: a tool schema the model refuses, a parameter it does not accept, or no credit balance (rerun with --show-error)"),
+    "rate_limited": (6, "rate limited: wait a minute and retry"),
+    "timeout": (7, "timed out: retry; the first call with strict tools can take longer"),
+    "unavailable": (7, "Anthropic API unavailable or overloaded: retry later"),
+}
 
 
-def describe_failure(kind: str, code: str) -> tuple[int, str]:
-    """(exit code, one line) for an error kind and AWS code. Never includes provider text."""
-    exit_code, line = MESSAGES.get(code) or MESSAGES.get(kind) or (1, "failed")
+def describe_failure(kind: str, code: str, provider: str = "bedrock") -> tuple[int, str]:
+    """(exit code, one line) for an error kind and code. Never includes provider text."""
+    table = ANTHROPIC_MESSAGES if provider == "anthropic" else MESSAGES
+    exit_code, line = table.get(code) or table.get(kind) or (1, "failed")
     return exit_code, f"error: {line} [kind={kind} code={code}]"
 
 
-def bare_call(client, model_id: str) -> int:
+def error_details(error: BaseException) -> str:
+    """For --show-error: class, HTTP status and the provider's own message. Nothing from the request."""
+    status = getattr(error, "status_code", None)
+    message = getattr(error, "message", None)
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):  # botocore ClientError
+        status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+        message = (response.get("Error") or {}).get("Message")
+    return f"provider error: class={type(error).__name__} status={status} message={message}"
+
+
+SMOKE_PROMPT = "Smoke test. There is no trace. Submit no findings."
+
+
+def bare_call_anthropic(client, model_id: str, show_error: bool = False) -> int:
+    """One forced, strict submit_findings call straight to the Messages API."""
+    started = time.monotonic()
+    try:
+        response = client.messages.create(
+            model=model_id,
+            max_tokens=512,
+            messages=[{"role": "user", "content": [{"type": "text", "text": SMOKE_PROMPT}]}],
+            tools=anthropic_messages.tools_param([submit_findings_tool()]),
+            tool_choice=anthropic_messages.tool_choice_param(ToolChoice(SUBMIT_FINDINGS)),
+            thinking=dict(anthropic_messages.THINKING_OFF),  # as the adapter sends on every call
+        )
+    except Exception as error:  # noqa: BLE001
+        exit_code, line = describe_failure(*anthropic_messages.error_kind(error), provider="anthropic")
+        print(line)
+        if show_error:
+            print(error_details(error))
+        return exit_code
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    usage = getattr(response, "usage", None)
+    called = [block.name for block in response.content if getattr(block, "type", None) == "tool_use"]
+    print(f"bare: ok stop_reason={response.stop_reason} tool_called={called == [SUBMIT_FINDINGS]} latency_ms={elapsed_ms}")
+    print(
+        f"bare: input_tokens={getattr(usage, 'input_tokens', None)} output_tokens={getattr(usage, 'output_tokens', None)} "
+        f"cache_read_input_tokens={getattr(usage, 'cache_read_input_tokens', None)} "
+        f"cache_creation_input_tokens={getattr(usage, 'cache_creation_input_tokens', None)}"
+    )
+    return 0
+
+
+def bare_call(client, model_id: str, show_error: bool = False) -> int:
     """One forced, strict submit_findings call straight to Converse."""
     started = time.monotonic()
     try:
         response = client.converse(
             modelId=model_id,
-            messages=[{"role": "user", "content": [{"text": "Smoke test. There is no trace. Submit no findings."}]}],
+            messages=[{"role": "user", "content": [{"text": SMOKE_PROMPT}]}],
             toolConfig=tool_config([submit_findings_tool()], ToolChoice(SUBMIT_FINDINGS)),
             inferenceConfig={"maxTokens": 512, "temperature": 0},
             additionalModelRequestFields=THINKING_OFF,  # as the adapter sends on every call
@@ -94,6 +155,8 @@ def bare_call(client, model_id: str) -> int:
     except Exception as error:  # noqa: BLE001
         exit_code, line = describe_failure(*error_kind(error))
         print(line)
+        if show_error:
+            print(error_details(error))
         return exit_code
     elapsed_ms = int((time.monotonic() - started) * 1000)
     usage = response.get("usage") or {}
@@ -112,7 +175,7 @@ def load_fixture(path: Path = FIXTURE) -> list[SpanRecord]:
         return [SpanRecord.model_validate(span) for span in json.load(handle)["spans"]]
 
 
-def agent_run(provider, records: list[SpanRecord]) -> int:
+def agent_run(provider, records: list[SpanRecord], provider_name: str = "bedrock") -> int:
     """Warm-up, then one whole investigation of the fixture trace."""
     warm = warm_up(provider)
     print(f"warm-up: ok={warm.ok} latency_ms={warm.latency_ms} cold={warm.cold} stop_reason={warm.stop_reason} error_kind={warm.error_kind}")
@@ -137,28 +200,44 @@ def agent_run(provider, records: list[SpanRecord]) -> int:
     if attempt.status == "completed":
         return 0
     if attempt.failure_code == "provider_error":
-        exit_code, line = describe_failure(attempt.failure_detail or "", "")
+        exit_code, line = describe_failure(attempt.failure_detail or "", "", provider_name)
         print(line)
         return exit_code
     return 1
 
 
 def main(argv: list[str] | None = None, *, client=None) -> int:
-    parser = argparse.ArgumentParser(description="Bedrock smoke calls for the investigator tool loop.")
+    env_choice = (os.environ.get("INVESTIGATOR_PROVIDER") or "").strip().lower()
+    parser = argparse.ArgumentParser(description="Smoke calls for the investigator tool loop.")
+    parser.add_argument("--provider", choices=("bedrock", "anthropic"), default=env_choice if env_choice in ("bedrock", "anthropic") else "bedrock")
     parser.add_argument("--only", choices=("bare", "agent"), help="run one part (default: both, bare first)")
+    parser.add_argument("--show-error", action="store_true", help="on a failed bare call, also print the error class, HTTP status and the provider's message")
     args = parser.parse_args(argv)
 
-    provider = BedrockToolLoopProvider.from_env(client=client or make_client(os.environ.get("AWS_REGION") or "us-east-1", READ_TIMEOUT_S))
-    auth = "bearer token (AWS_BEARER_TOKEN_BEDROCK)" if os.environ.get("AWS_BEARER_TOKEN_BEDROCK") else "default AWS credential chain"
-    print(f"model_id={provider.model_id} region={provider.region} auth={auth}")
+    if args.provider == "anthropic":
+        if client is None and not (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
+            print("error: ANTHROPIC_API_KEY is not set")
+            return 3
+        provider = anthropic_messages.AnthropicToolLoopProvider.from_env(client=client or make_anthropic_client())
+        print(f"provider=anthropic model_id={provider.model_id} auth=ANTHROPIC_API_KEY")
+        bare = bare_call_anthropic
+    else:
+        provider = BedrockToolLoopProvider.from_env(client=client or make_client(os.environ.get("AWS_REGION") or "us-east-1", READ_TIMEOUT_S))
+        auth = "bearer token (AWS_BEARER_TOKEN_BEDROCK)" if os.environ.get("AWS_BEARER_TOKEN_BEDROCK") else "default AWS credential chain"
+        print(f"model_id={provider.model_id} region={provider.region} auth={auth}")
+        bare = bare_call
 
     if args.only != "agent":
-        exit_code = bare_call(provider._client, provider.model_id)
+        exit_code = bare(provider._client, provider.model_id, args.show_error)
         if exit_code:
             return exit_code
     if args.only != "bare":
-        return agent_run(provider, load_fixture())
+        return agent_run(provider, load_fixture(), args.provider)
     return 0
+
+
+def make_anthropic_client():
+    return anthropic_messages.make_client()
 
 
 if __name__ == "__main__":

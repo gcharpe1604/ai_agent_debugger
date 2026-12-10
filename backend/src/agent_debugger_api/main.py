@@ -45,13 +45,13 @@ async def fail_interrupted_investigations() -> int | None:
 
 
 def start_investigator_warm_up(app: FastAPI) -> WarmUpGate | None:
-    """Startup, Bedrock tool loop only: warm the strict tool schemas now and every 12 h (spec §10.4).
+    """Startup, Bedrock or Anthropic tool loop only: warm the strict tool schemas now and every 12 h (spec §10.4).
 
     Returns at once: the call runs on a daemon thread. The provider built here is the one the
     investigation routes use, and they wait for a warm-up in progress (`app.state.investigator_warm_up`).
     Never stops the app from starting.
     """
-    if (os.environ.get("INVESTIGATOR_PROVIDER") or "").strip().lower() != "bedrock":
+    if (os.environ.get("INVESTIGATOR_PROVIDER") or "").strip().lower() not in ("bedrock", "anthropic"):
         return None
     try:
         if mode_from_env() != "agent":
