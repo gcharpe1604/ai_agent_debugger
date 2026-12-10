@@ -21,6 +21,9 @@ ENV = {"AWS_REGION": "us-west-2", "AWS_BEARER_TOKEN_BEDROCK": SECRET}
 USAGE = {"inputTokens": 1200, "outputTokens": 40, "totalTokens": 5240, "cacheReadInputTokens": 3000, "cacheWriteInputTokens": 1000}
 ABSTAIN = {"schema_version": 1, "verdict": "no_issue_found", "findings": [], "limitations": []}
 EXPLANATION = "The reserve call recorded an error status."
+RESERVE = "245921dc723714b4"  # the failed tool call in scripts/fixtures/tool_03_trace.json
+PLAN = "3d041f47552544ad"  # controlled.plan, OK
+QUOTE = "ToolError during LocalTools"  # in RESERVE's error payload
 
 
 def client_error(code):
@@ -198,6 +201,49 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("agent: status=completed outcome=insufficient_evidence", out)
         self.assertIn("agent: candidates=1 findings=0 adjusted=[] rejected=['unknown_span']", out)
+
+    def test_verbose_prints_each_candidate_and_evidence_reference_by_id_field_and_length(self):
+        def two_candidates(kwargs):
+            response = submit_the_failure(kwargs)
+            args = response["output"]["message"]["content"][0]["toolUse"]["input"]
+            finding = args["findings"][0]
+            finding["evidence"].append(
+                {"span_id": finding["suspicious_span_id"], "field": "error_payload", "content_hash": None, "key": None, "event_index": None, "quote": QUOTE}
+            )
+            unseen = dict(finding, suspicious_span_id=PLAN, evidence=[dict(finding["evidence"][0], span_id=PLAN)], claim_type="suspected_origin", priority="MEDIUM")
+            args["findings"].append(unseen)
+            return response
+
+        code, out, _, _ = run(["--only", "agent", "--verbose"], answers=[WARM, LIST_ERRORS, read_the_failure, two_candidates])
+        self.assertEqual(code, 0)
+        verbose = [line for line in out.splitlines() if not line.startswith(("agent:", "warm-up:", "model_id="))]
+        self.assertEqual(verbose[0], "verbose: verdict=findings candidates=2 overview_spans=6 tool_returned_spans=2")
+        self.assertEqual(
+            verbose[1],
+            f"candidate 0: claim_type=observed_failure priority=HIGH suspicious_span_id={RESERVE} overview=yes tool=yes "
+            "-> kept priority=HIGH codes=[]",
+        )
+        self.assertEqual(
+            verbose[2],
+            f"  evidence 0: span_id={RESERVE} field=status_code key=None event_index=None content_hash=None quote_len=None overview=yes tool=yes",
+        )
+        self.assertEqual(
+            verbose[3],
+            f"  evidence 1: span_id={RESERVE} field=error_payload key=None event_index=None content_hash=None quote_len={len(QUOTE)} overview=yes tool=yes",
+        )
+        self.assertEqual(
+            verbose[4],
+            f"candidate 1: claim_type=suspected_origin priority=MEDIUM suspicious_span_id={PLAN} overview=yes tool=no "
+            "-> rejected codes=['unseen_span(rejected)']",
+        )
+        self.assertEqual(len(verbose), 6)
+        for text in (QUOTE, EXPLANATION, SECRET, "model text"):
+            self.assertNotIn(text, out)
+
+    def test_without_verbose_no_candidate_lines(self):
+        _, out, _, _ = run(["--only", "agent"], answers=[WARM, LIST_ERRORS, read_the_failure, submit_the_failure])
+        self.assertNotIn("verbose:", out)
+        self.assertNotIn("candidate 0", out)
 
     def test_a_provider_failure_in_the_run_exits_with_its_code(self):
         code, out, _, _ = run(["--only", "agent"], answers=[WARM, client_error("AccessDeniedException")])

@@ -39,22 +39,34 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from ..contracts import TraceStore
 from . import grounding
 from .attempts import AnalysisAttempt, AttemptStore, FailureCode
-from .grounding import LedgerEvidence
+from .grounding import GroundingResult, LedgerEvidence
 from .ledger import Ledger
 from .loop import Budgets, LoopResult, StepRecord, run_loop
 from .prompts import PROMPT_VERSION
 from .provider import ToolLoopProvider
-from .schema import InvalidOutput, parse_output
+from .schema import InvalidOutput, InvestigatorOutput, parse_output
 from .tools import ToolContext
 from .trace_index import MAX_INDEX_SPANS, TraceIndex, TraceTooLarge
-from .triage import build_overview
+from .triage import Overview, build_overview
 
 MODE = "bounded_read_only"
+
+
+@dataclass(frozen=True)
+class GroundingTrace:
+    """What one grounded run saw, for diagnostics (`scripts/investigator_smoke.py --verbose`). Never stored."""
+
+    index: TraceIndex
+    overview: Overview
+    ledger: Ledger
+    output: InvestigatorOutput
+    grounded: GroundingResult
 
 
 class AgentInvestigator:
@@ -68,6 +80,7 @@ class AgentInvestigator:
         *,
         now_ns: Callable[[], int] = time.time_ns,  # the attempt's timestamps
         max_spans: int = MAX_INDEX_SPANS,
+        on_grounded: Callable[[GroundingTrace], None] | None = None,
     ) -> None:
         self._store = store
         self._provider = provider
@@ -76,6 +89,7 @@ class AgentInvestigator:
         self._clock = clock
         self._now_ns = now_ns
         self._max_spans = max_spans
+        self._on_grounded = on_grounded
 
     def investigate(self, project_id: UUID, trace_id: str) -> AnalysisAttempt:
         """Run one attempt to its end and return it as stored. Never raises for a trace, provider or output problem."""
@@ -115,12 +129,12 @@ class AgentInvestigator:
                 return self._fail(attempt, "input_too_large", f"spans={error.span_count},max={error.max_spans}")
 
             step = "triage_failed"
-            overview = build_overview(index).to_text()
+            overview = build_overview(index)
             ledger = Ledger()
             attempt = self._save(attempt, status="running", started_at=self._now_ns())
 
             step = "loop_failed"
-            result = run_loop(self._provider, overview, ToolContext(index, ledger), self._budgets, self._clock)
+            result = run_loop(self._provider, overview.to_text(), ToolContext(index, ledger), self._budgets, self._clock)
             counters, steps = _counters(result), result.steps
             if result.failure_code is not None:
                 detail = result.provider_error_kind or ("no_submit_call" if result.failure_code == "invalid_output" else "")
@@ -134,6 +148,8 @@ class AgentInvestigator:
 
             step = "grounding_failed"
             grounded = grounding.ground(LedgerEvidence(index, ledger), output)
+            if self._on_grounded is not None:
+                self._on_grounded(GroundingTrace(index, overview, ledger, output, grounded))
             completed = attempt.model_copy(
                 update={
                     "status": "completed",

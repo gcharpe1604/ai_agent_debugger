@@ -32,7 +32,7 @@ from typing import Literal
 
 from ..contracts import PayloadState, StatusCode
 from .facts import RESULT_STATUS, RetryGroup
-from .snapshot import READABLE_STATES
+from .snapshot import HASH_PREFIX, READABLE_STATES
 from .trace_index import TraceIndex
 
 CHARS_PER_TOKEN = 4  # the estimate the overview budget is stated in
@@ -94,6 +94,15 @@ class FlaggedRow:
     duration_ms: float
     reasons: tuple[str, ...]
     status_description: str
+    # The content hash (12 hex) of the version `status_description` was taken
+    # from, for a conflicted span; None otherwise.
+    description_hash: str | None = None
+
+    @property
+    def shown_span_ids(self) -> tuple[str, ...]:
+        """Every span ID this row shows: its span, then the IDs its reasons list. Never read from recorded text."""
+        listed = [span_id for reason in self.reasons for span_id in getattr(reason, "span_ids", ())]
+        return tuple(dict.fromkeys([self.span_id, *listed]))
 
     def to_line(self) -> str:
         parts = [
@@ -117,6 +126,14 @@ class Overview:
     skeleton_total: int  # lines before any cap
     notice: tuple[str, ...]
     truncated: bool  # a cap removed something
+    skeleton_span_ids: tuple[str, ...] = ()  # spans with a line of their own among `skeleton`, in line order
+
+    @property
+    def shown_span_ids(self) -> tuple[str, ...]:
+        """Every span ID the text shows: flagged rows first, then skeleton span lines."""
+        return tuple(
+            dict.fromkeys([*(span_id for row in self.flagged for span_id in row.shown_span_ids), *self.skeleton_span_ids])
+        )
 
     def to_text(self) -> str:
         lines = list(self.header)
@@ -151,6 +168,17 @@ def _duration(milliseconds: float) -> str:
 
 def _ms(nanoseconds: int) -> float:
     return round(nanoseconds / 1_000_000, 3)
+
+
+class _Reason(str):
+    """Reason text built by code that names spans; `span_ids` are the IDs it shows, in order."""
+
+    span_ids: tuple[str, ...] = ()
+
+    def __new__(cls, text: str, span_ids: list[str] | tuple[str, ...] = ()) -> "_Reason":
+        reason = super().__new__(cls, text)
+        reason.span_ids = tuple(span_ids)
+        return reason
 
 
 def _ids(span_ids: list[str] | tuple[str, ...], limit: int = MAX_LISTED_IDS) -> str:
@@ -234,12 +262,15 @@ def _group_reasons(index: TraceIndex, group: RetryGroup, originating: set[str], 
     )
     if len(group.span_ids) > MAX_LISTED_ATTEMPTS:
         attempts += f" +{len(group.span_ids) - MAX_LISTED_ATTEMPTS} more"
-    reasons = [f"attempts {len(group.span_ids)}: {attempts}", f"grouped by {group.basis}"]
+    reasons = [
+        _Reason(f"attempts {len(group.span_ids)}: {attempts}", group.span_ids[:MAX_LISTED_ATTEMPTS]),
+        f"grouped by {group.basis}",
+    ]
     if group.outcome == "exhausted":
         reasons.insert(0, "last attempt ERROR")
         members = [span_id for span_id in group.span_ids if span_id in originating]
         if members:
-            reasons.append(f"originating error at {_ids(members)}")
+            reasons.append(_Reason(f"originating error at {_ids(members)}", members[:MAX_LISTED_IDS]))
     else:
         reasons.insert(0, "last attempt did not fail")
         errors_below = sum(1 for span_id in below_failed if index.is_error(span_id))
@@ -300,7 +331,9 @@ def _flags(index: TraceIndex, limits: OverviewLimits) -> list[_Flag]:
                 and record.started_at > index.span(waiting[0]).started_at
             ):
                 after = [s for s in waiting if index.span(s).started_at < record.started_at]
-                signals[child].append(f"first model/agent step after flagged retrieval {_ids(after)}")
+                signals[child].append(
+                    _Reason(f"first model/agent step after flagged retrieval {_ids(after)}", after[:MAX_LISTED_IDS])
+                )
                 waiting = [s for s in waiting if s not in after]
             if child in flagged_retrievals:
                 waiting.append(child)
@@ -331,16 +364,21 @@ def _flags(index: TraceIndex, limits: OverviewLimits) -> list[_Flag]:
     return flags
 
 
-def _status_description(index: TraceIndex, span_id: str, limit: int) -> str:
+def _status_description(index: TraceIndex, span_id: str, limit: int) -> tuple[str, str | None]:
+    """The description a row shows, and the 12-hex hash of its version when the span is conflicted."""
     versions = index.versions(span_id)
-    failed = [v.record.status_description for v in versions if v.record.status_code is StatusCode.ERROR]
-    texts = [text for text in failed + [v.record.status_description for v in versions] if text]
-    return _one_line(texts[0], limit) if texts else ""
+    failed = [v for v in versions if v.record.status_code is StatusCode.ERROR]
+    source = next((v for v in failed + list(versions) if v.record.status_description), None)
+    if source is None:
+        return "", None
+    content_hash = source.content_hash[:HASH_PREFIX] if index.is_conflicted(span_id) else None
+    return _one_line(source.record.status_description, limit), content_hash
 
 
 def _row(index: TraceIndex, rank: int, flag: _Flag, limits: OverviewLimits) -> FlaggedRow:
     record = index.span(flag.span_id)
     reasons = list(flag.reasons)
+    description, description_hash = _status_description(index, flag.span_id, limits.max_description)
     if index.is_conflicted(flag.span_id):
         reasons.append(f"{len(index.versions(flag.span_id))} conflicting versions stored")
     return FlaggedRow(
@@ -354,7 +392,8 @@ def _row(index: TraceIndex, rank: int, flag: _Flag, limits: OverviewLimits) -> F
         depth=index.depth(flag.span_id),
         duration_ms=_ms(record.ended_at - record.started_at),
         reasons=tuple(reasons),
-        status_description=_status_description(index, flag.span_id, limits.max_description),
+        status_description=description,
+        description_hash=description_hash,
     )
 
 
@@ -588,6 +627,7 @@ def build_overview(index: TraceIndex, limits: OverviewLimits = OverviewLimits())
     rows = tuple(_row(index, rank, flag, limits) for rank, flag in enumerate(flags[: limits.max_flagged], start=1))
     lines, line_of = _skeleton(index, rows, limits)
     chosen, paths = _choose_lines(lines, line_of, rows, limits.max_skeleton_lines)
+    span_of = {number: span_id for span_id, number in line_of.items()}
 
     cut_lines = cut_rows = 0
     while True:
@@ -601,6 +641,7 @@ def build_overview(index: TraceIndex, limits: OverviewLimits = OverviewLimits())
             skeleton_total=len(lines),
             notice=_notice(limits, flags, len(rows), len(lines), len(chosen), without_path, cut_lines, cut_rows),
             truncated=len(rows) < len(flags) or len(chosen) < len(lines),
+            skeleton_span_ids=tuple(span_of[number] for number in sorted(kept) if number in span_of),
         )
         if len(overview.to_text()) <= limits.max_chars:
             return overview

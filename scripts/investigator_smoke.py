@@ -12,6 +12,7 @@ Run from the repo root:
     uv run --project backend --locked python scripts/investigator_smoke.py --only bare
     uv run --project backend --locked python scripts/investigator_smoke.py --only agent
     uv run --project backend --locked python scripts/investigator_smoke.py --provider anthropic --show-error
+    uv run --project backend --locked python scripts/investigator_smoke.py --provider anthropic --only agent --verbose
 
 --provider bedrock | anthropic; default INVESTIGATOR_PROVIDER when it names one of them, else bedrock.
 
@@ -19,6 +20,11 @@ Environment, bedrock: AWS_BEARER_TOKEN_BEDROCK (a Bedrock API key, read by boto3
 of the default AWS chain; AWS_REGION (default us-east-1); INVESTIGATOR_MODEL_ID (default: the
 Claude Haiku 5.5 US inference profile).
 Environment, anthropic: ANTHROPIC_API_KEY (read by the SDK); INVESTIGATOR_MODEL_ID (default claude-haiku-5-5).
+
+--verbose adds, for the agent run, one line per candidate finding (claim type, priority, suspect, the
+grounding codes) and one per evidence reference (span, field, key, event index, quote length), each
+with whether the overview showed the span and whether a tool returned it. Quotes and explanations
+are never printed, only their length.
 
 Never printed: the key, prompts, payloads, the model's text or findings. The provider's error
 message only with --show-error, and only for a failed bare call: error class, HTTP status and message.
@@ -50,7 +56,7 @@ from agent_debugger_api.investigator.bedrock_converse import (
     tool_config,
 )
 from agent_debugger_api.investigator.bedrock_provider import make_client
-from agent_debugger_api.investigator.engine_agent import AgentInvestigator
+from agent_debugger_api.investigator.engine_agent import AgentInvestigator, GroundingTrace
 from agent_debugger_api.investigator.provider import ToolChoice
 from agent_debugger_api.investigator.schema import SUBMIT_FINDINGS, submit_findings_tool
 from agent_debugger_api.investigator.warmup import warm_up
@@ -175,7 +181,43 @@ def load_fixture(path: Path = FIXTURE) -> list[SpanRecord]:
         return [SpanRecord.model_validate(span) for span in json.load(handle)["spans"]]
 
 
-def agent_run(provider, records: list[SpanRecord], provider_name: str = "bedrock") -> int:
+def _yes(flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
+def describe_grounding(trace: GroundingTrace) -> list[str]:
+    """The --verbose lines for one grounded run. IDs, field names, codes and lengths only: no recorded or model text."""
+    shown = set(trace.overview.shown_span_ids)
+    returned = {span_id for call in trace.ledger.calls if call.tool != "overview" for span_id in call.span_ids}
+    kept = {finding.candidate_index: finding for finding in trace.grounded.findings}
+    lines = [
+        f"verbose: verdict={trace.output.verdict} candidates={len(trace.output.findings)} "
+        f"overview_spans={len(shown)} tool_returned_spans={len(returned)}"
+    ]
+    for number, candidate in enumerate(trace.output.findings):
+        codes = [
+            f"{entry.code}({'kept' if entry.kept else 'rejected'})"
+            for entry in trace.grounded.report
+            if entry.candidate_index == number
+        ]
+        result = f"kept priority={kept[number].priority}" if number in kept else "rejected"
+        suspect = candidate.suspicious_span_id
+        where = f" overview={_yes(suspect in shown)} tool={_yes(suspect in returned)}" if suspect else ""
+        lines.append(
+            f"candidate {number}: claim_type={candidate.claim_type} priority={candidate.priority} "
+            f"suspicious_span_id={suspect}{where} -> {result} codes={codes}"
+        )
+        for ref_number, ref in enumerate(candidate.evidence):
+            lines.append(
+                f"  evidence {ref_number}: span_id={ref.span_id} field={ref.field} key={ref.key} "
+                f"event_index={ref.event_index} content_hash={ref.content_hash} "
+                f"quote_len={None if ref.quote is None else len(ref.quote)} "
+                f"overview={_yes(ref.span_id in shown)} tool={_yes(ref.span_id in returned)}"
+            )
+    return lines
+
+
+def agent_run(provider, records: list[SpanRecord], provider_name: str = "bedrock", verbose: bool = False) -> int:
     """Warm-up, then one whole investigation of the fixture trace."""
     warm = warm_up(provider)
     print(f"warm-up: ok={warm.ok} latency_ms={warm.latency_ms} cold={warm.cold} stop_reason={warm.stop_reason} error_kind={warm.error_kind}")
@@ -183,7 +225,9 @@ def agent_run(provider, records: list[SpanRecord], provider_name: str = "bedrock
     traces = InMemoryTraceStore(content_hash)
     traces.insert_spans(records)
     started = time.monotonic()
-    attempt = AgentInvestigator(traces, provider, InMemoryAttemptStore()).investigate(records[0].project_id, records[0].trace_id)
+    traced: list[GroundingTrace] = []
+    investigator = AgentInvestigator(traces, provider, InMemoryAttemptStore(), on_grounded=traced.append if verbose else None)
+    attempt = investigator.investigate(records[0].project_id, records[0].trace_id)
     wall_ms = int((time.monotonic() - started) * 1000)
 
     print(f"agent: status={attempt.status} outcome={attempt.outcome} failure_code={attempt.failure_code} failure_detail={attempt.failure_detail or None}")
@@ -197,6 +241,9 @@ def agent_run(provider, records: list[SpanRecord], provider_name: str = "bedrock
         f"cache_read_tokens={attempt.cache_read_tokens} cache_write_tokens={attempt.cache_write_tokens}"
     )
     print(f"agent: model_latency_ms={attempt.latency_ms} wall_ms={wall_ms}")
+    for trace in traced:
+        for line in describe_grounding(trace):
+            print(line)
     if attempt.status == "completed":
         return 0
     if attempt.failure_code == "provider_error":
@@ -212,6 +259,7 @@ def main(argv: list[str] | None = None, *, client=None) -> int:
     parser.add_argument("--provider", choices=("bedrock", "anthropic"), default=env_choice if env_choice in ("bedrock", "anthropic") else "bedrock")
     parser.add_argument("--only", choices=("bare", "agent"), help="run one part (default: both, bare first)")
     parser.add_argument("--show-error", action="store_true", help="on a failed bare call, also print the error class, HTTP status and the provider's message")
+    parser.add_argument("--verbose", action="store_true", help="agent run: one line per candidate and per evidence reference (no quotes, no payload text)")
     args = parser.parse_args(argv)
 
     if args.provider == "anthropic":
@@ -232,7 +280,7 @@ def main(argv: list[str] | None = None, *, client=None) -> int:
         if exit_code:
             return exit_code
     if args.only != "bare":
-        return agent_run(provider, load_fixture(), args.provider)
+        return agent_run(provider, load_fixture(), args.provider, args.verbose)
     return 0
 
 
