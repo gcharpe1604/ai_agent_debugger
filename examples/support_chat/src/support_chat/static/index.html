@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acme Store · Support</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231f4d3f'/><path d='M9 23 16 8l7 15M12 18h8' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<style>
+  :root {
+    --page: #efeee9;
+    --panel: #fbfaf7;
+    --line: #dedcd3;
+    --text: #23241f;
+    --muted: #6b6c63;
+    --brand: #1f4d3f;
+    --brand-hover: #173a30;
+    --danger: #9b2c22;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text);
+    font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .chat {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 680px;
+    height: 100vh;
+    height: 100dvh;
+    margin: 0 auto;
+    background: var(--panel);
+    border-inline: 1px solid var(--line);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  header svg { width: 32px; height: 32px; flex: none; }
+  h1 { margin: 0; font-size: 16px; font-weight: 600; }
+
+  .messages {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin: 0;
+    padding: 24px 20px;
+    list-style: none;
+  }
+  .messages li { max-width: 82%; align-self: flex-start; }
+  .messages li.user { align-self: flex-end; }
+  .bubble {
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 14px 14px 14px 4px;
+    background: #fff;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .user .bubble {
+    border-color: var(--brand);
+    border-radius: 14px 14px 4px 14px;
+    background: var(--brand);
+    color: #fff;
+  }
+  .error .bubble { border-color: #e4c4bf; background: #fdf4f2; color: var(--danger); }
+  .trace {
+    display: inline-block;
+    margin: 4px 0 0 4px;
+    color: var(--muted);
+    font-size: 12px;
+    text-underline-offset: 2px;
+  }
+  .trace:hover { color: var(--text); }
+
+  .typing { display: flex; gap: 5px; padding: 15px 14px; }
+  .typing i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+    animation: pulse 1.2s infinite ease-in-out;
+  }
+  .typing i:nth-child(2) { animation-delay: .15s; }
+  .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes pulse { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .typing i { animation: none; } }
+
+  footer { padding: 12px 20px 20px; border-top: 1px solid var(--line); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .chips button {
+    min-height: 34px;
+    padding: 6px 14px;
+    border: 1px solid var(--line);
+    border-radius: 17px;
+    background: #fff;
+    color: var(--brand);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .chips button:hover:enabled { border-color: var(--brand); }
+  form { display: flex; gap: 8px; }
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 0 14px;
+    border: 1px solid #c9c7bc;
+    border-radius: 10px;
+    background: #fff;
+    color: inherit;
+    font: inherit;
+    font-size: 16px; /* under 16px, phones zoom in on focus */
+  }
+  input::placeholder { color: var(--muted); }
+  form button {
+    height: 44px;
+    padding: 0 20px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--brand);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  form button:hover:enabled { background: var(--brand-hover); }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+</style>
+</head>
+<body>
+<main class="chat">
+  <header>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1f4d3f"/><path d="M9 23 16 8l7 15M12 18h8" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>Acme Store · Support</h1>
+  </header>
+
+  <ol class="messages" id="messages" role="log" aria-label="Conversation">
+    <li><div class="bubble">Hi! I can help with your orders, returns and delivery. What can I do for you?</div></li>
+  </ol>
+
+  <footer>
+    <div class="chips">
+      <button type="button">Where is my order #1042?</button>
+      <button type="button">Where is my order #1077?</button>
+    </div>
+    <form id="form">
+      <label class="hidden-label" for="input">Your message</label>
+      <input id="input" maxlength="2000" placeholder="Type your message" autocomplete="off" autofocus>
+      <button>Send</button>
+    </form>
+  </footer>
+</main>
+
+<script>
+  const list = document.getElementById('messages')
+  const form = document.getElementById('form')
+  const input = document.getElementById('input')
+  const buttons = document.querySelectorAll('button')
+  const unavailable = 'Sorry, support chat is unavailable right now. Please try again in a moment.'
+  const turns = []  // answered messages only, as { role, content }
+
+  function add(kind, text) {
+    const item = document.createElement('li')
+    item.className = kind
+    const bubble = document.createElement('div')
+    bubble.className = 'bubble'
+    bubble.textContent = text
+    item.append(bubble)
+    show(item)
+    return item
+  }
+
+  function show(item) {
+    list.append(item)
+    list.scrollTop = list.scrollHeight
+  }
+
+  function typing() {
+    const item = add('assistant', '')
+    const bubble = item.firstChild
+    bubble.classList.add('typing')
+    bubble.setAttribute('aria-label', 'Support is typing')
+    bubble.setAttribute('role', 'status')
+    bubble.innerHTML = '<i></i><i></i><i></i>'
+    return item
+  }
+
+  async function ask(message) {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, history: turns.slice(-20) }),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return response.json()
+  }
+
+  async function send(message) {
+    buttons.forEach((button) => { button.disabled = true })
+    add('user', message)
+    const indicator = typing()
+    try {
+      const { reply, trace_url: traceUrl } = await ask(message)
+      indicator.remove()
+      const item = add('assistant', reply)
+      if (traceUrl) {
+        const link = document.createElement('a')
+        link.className = 'trace'
+        link.href = traceUrl
+        link.target = '_blank'
+        link.rel = 'noopener'
+        link.textContent = 'View trace'
+        item.append(link)
+        list.scrollTop = list.scrollHeight
+      }
+      turns.push({ role: 'user', content: message }, { role: 'assistant', content: reply })
+    } catch {
+      indicator.remove()
+      add('error', unavailable)
+    } finally {
+      buttons.forEach((button) => { button.disabled = false })
+      input.focus()
+    }
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    const message = input.value.trim()
+    // The button is disabled while a reply is on its way; Enter then submits nothing.
+    if (!message || form.querySelector('button').disabled) return
+    input.value = ''
+    send(message)
+  })
+  document.querySelectorAll('.chips button').forEach((chip) => {
+    chip.addEventListener('click', () => send(chip.textContent))
+  })
+</script>
+</body>
+</html>
