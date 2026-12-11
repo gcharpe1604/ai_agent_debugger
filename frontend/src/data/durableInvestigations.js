@@ -35,6 +35,8 @@ const REFUSALS = {
 const FORCED = { turns: 'turn budget reached', tool_calls: 'tool call budget reached', wall_clock: 'time budget reached', input_tokens: 'input budget reached', end_turn: 'the model stopped without submitting', max_tokens: 'the model answer was cut off', malformed: 'the model answer was malformed' }
 const SNAPSHOT_LIMITATION = 'Grounding checked that every cited span, field and quote exists in the analyzed snapshot. It does not prove the explanation or a cause.'
 const LEDGER_LIMITATION = 'Grounding checked that every cited span, field and quote is in what the investigation read from this trace. It does not prove the explanation or a cause.'
+// The scripted provider abstains with this limitation. It describes the provider, not the trace, so it is shown apart.
+const SCRIPTED_NOTE = "No model was called: INVESTIGATOR_PROVIDER is 'scripted'."
 const QUOTE_ONLY = 'Only the quoted text is returned. Open the span to read the full value.'
 const NO_QUOTE = 'This citation has no quoted text: it points at a recorded field of the span. Open the span to read it.'
 
@@ -48,6 +50,15 @@ export function providerLabel(provider) {
   return [name, provider.model_id, provider.region].filter(Boolean).join(' · ')
 }
 const providerView = provider => ({ kind: provider.kind, label: providerLabel(provider) })
+
+// What limits a finished attempt, as one text ('' when there is nothing to say).
+function limitationsText(attempt, grounded) {
+  if (attempt.status !== 'completed') return ''
+  const given = attempt.limitations.filter(text => text !== SCRIPTED_NOTE).join(' ')
+  if (given) return given
+  if (attempt.outcome === 'findings') return grounded
+  return attempt.outcome === 'no_issue_found' ? 'This does not establish that the run is correct.' : ''
+}
 
 // "3 turns · 2 tool calls · forced submit: no"; null for an attempt without a tool loop.
 export function countersLabel(attempt) {
@@ -92,7 +103,7 @@ function attemptView(attempt, spanNames) {
     id: attempt.attempt_id, label: `Latest attempt · ${provider.label}`, state: STATES[attempt.status] || 'Unknown', provider, snapshotId,
     outcome: attempt.outcome, counters: countersLabel(attempt), hasSteps: agent,
     referenceState: attempt.status === 'completed' ? `Grounded: ${attempt.findings.length} kept, ${attempt.rejected.length} rejected${codes.length ? ` (${codes.join(', ')})` : ''}` : 'Not grounded',
-    limitations: attempt.limitations.join(' ') || (attempt.outcome && attempt.outcome !== 'findings' ? `Outcome: ${attempt.outcome.replaceAll('_', ' ')}. This does not establish that the run is correct.` : fallback),
+    limitations: limitationsText(attempt, fallback), providerNote: provider.kind === 'scripted' ? SCRIPTED_NOTE : null,
     findings: [], sources: {},
   }
   if (attempt.status === 'failed') {

@@ -10,6 +10,9 @@ const POLL_MS = 2000  // between two reads of a running attempt
 const POLL_LIMIT_MS = 3 * 60 * 1000  // then stop reading and say so
 const OPEN = ['Pending', 'Running']
 
+const HEADLINES = { no_issue_found: 'No issue found', insufficient_evidence: 'Not enough evidence to conclude' }
+
+// An attempt without findings: its headline, by state and outcome, and what limits it.
 export function InvestigationState({ data, connected = false }) {
   const attempt = data.attempts[0]
   if (data.state === 'Not requested') return <><h2>Investigation not requested</h2><p>{connected ? 'Select Investigate to run the investigator on this trace.' : 'Requesting investigation is not connected.'}</p></>
@@ -17,7 +20,7 @@ export function InvestigationState({ data, connected = false }) {
   if (data.state === 'Running') return <><h2>Investigation running</h2><p>{connected ? 'The attempt is in progress. No findings are available yet.' : 'This supplied attempt is in progress. No completed findings are available yet.'}</p></>
   if (data.state === 'Failed') return <><h2>Investigation failed</h2><p>{attempt?.error}</p>{!connected && <p>Retry is unavailable without an approved investigation integration.</p>}</>
   if (data.state !== 'Completed') return <><h2>Investigation unavailable</h2><p>Supplied state: {data.state || 'Unknown'}. Trace inspection remains available.</p></>
-  return <><h2>No grounded findings returned</h2><p>{attempt?.limitations}</p></>
+  return <><h2>{HEADLINES[attempt?.outcome] || 'No grounded findings returned'}</h2>{attempt?.limitations && <p>{attempt.limitations}</p>}</>
 }
 
 // What the tool loop did, one row per model turn and tool call. Read when the panel is first opened.
@@ -104,11 +107,16 @@ export default function InvestigationControl({ repository, projectId, runId, sea
     {count > 0 && <a className="investigation-link" href={evidenceHref(projectId, runId, search)} aria-label={`View ${count} finding${count === 1 ? '' : 's'}`}>{count} finding{count === 1 ? '' : 's'}</a>}
     <Popover><PopoverTrigger><button type="button" className="button investigation-details" aria-label="Investigation details">{count > 0 ? 'Details' : `Investigation · ${busy ? 'Loading…' : polling ? 'Running' : data?.state || 'Unavailable'}`}</button></PopoverTrigger><PopoverContent className="trace-popover investigation-popover">
       {busy ? <p role="status">Loading supplied investigation…</p> : error ? <><p role="alert">{error}</p><button className="button small" onClick={retry}>Retry investigation read</button></> : <>
-        <strong>Investigation · {data.state}</strong>
-        {attempt && <><p>{attempt.label} · <span className="mono">{attempt.id}</span></p>
+        {count > 0 ? <><h2>{count} finding{count === 1 ? '' : 's'}</h2>
+          <ul className="investigation-findings" aria-label="Findings">{attempt.findings.map(finding => <li key={finding.id}>
+            <a href={evidenceHref(projectId, runId, evidenceQuery(search, { Attempt: attempt.id, Finding: finding.id, A: '', B: '', Focus: '' }))}>{finding.title}</a>
+            <span className="finding-priority">{finding.priority}</span>
+          </li>)}</ul>
+          {attempt.limitations && <p>{attempt.limitations}</p>}</> : <InvestigationState data={data} connected={connected}/>}
+        {attempt?.providerNote && <p className="muted">{attempt.providerNote}</p>}
+        {attempt && <><p>{attempt.providerNote ? 'Latest attempt' : attempt.label} · <span className="mono">{attempt.id}</span></p>
           {attempt.counters ? <p className="investigation-counters">{attempt.counters}</p> : <p>Analyzed <span className="mono">{attempt.snapshotId}</span></p>}
-          <p>{attempt.referenceState}</p><p>{attempt.limitations}</p></>}
-        {!count && <InvestigationState data={data} connected={connected}/>}
+          <p>{attempt.referenceState}</p></>}
         {attempt?.hasSteps && typeof repository.readSteps === 'function' && <InvestigationSteps key={attempt.id} repository={repository} attemptId={attempt.id}/>}
         {data.attempts.slice(1).filter(previous => previous.state === 'Completed' && previous.findings.length > 0).map(previous => <p key={previous.id}><a href={evidenceHref(projectId, runId, evidenceQuery(search, { Attempt: previous.id, Finding: previous.findings[0].id, A: '', B: '', Focus: '' }))} aria-label={`View earlier findings · ${previous.label}`}>Earlier results · {previous.label} · {previous.findings.length} finding{previous.findings.length === 1 ? '' : 's'}</a></p>)}
         {!connected && <><p className="secondary">Request/retry is disconnected. This preview cannot create or advance an attempt.</p>
