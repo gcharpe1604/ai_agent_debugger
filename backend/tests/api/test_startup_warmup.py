@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from agent_debugger_api import main
-from agent_debugger_api.investigator import attempt_store_pg, bedrock_converse
+from agent_debugger_api.investigator import anthropic_messages, attempt_store_pg, bedrock_converse
 from agent_debugger_api.investigator.bedrock_converse import BedrockToolLoopProvider
 from agent_debugger_api.investigator.schema import SUBMIT_FINDINGS
 
@@ -38,6 +38,28 @@ class SlowClient:
 
 
 class StartupWarmUpTests(unittest.TestCase):
+    def test_anthropic_starts_a_warm_up_too(self):
+        calls = []
+
+        class Messages:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                raise RuntimeError("no network in tests")
+
+        client = type("Client", (), {"messages": Messages()})()
+        app = FastAPI()
+        with env(INVESTIGATOR_PROVIDER="anthropic", ANTHROPIC_API_KEY="k"), mock.patch.object(
+            anthropic_messages, "make_client", return_value=client
+        ):
+            gate = main.start_investigator_warm_up(app)
+        self.addCleanup(gate.stop)
+        self.assertTrue(gate.wait(5))
+        _, provider = app.state.investigator_provider
+        self.assertIsInstance(provider, anthropic_messages.AnthropicToolLoopProvider)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["tool_choice"], {"type": "tool", "name": SUBMIT_FINDINGS})
+        self.assertEqual(calls[0]["thinking"], {"type": "disabled"})
+
     def test_nothing_starts_for_the_scripted_provider_or_the_single_call_mode(self):
         for values in ({}, {"INVESTIGATOR_PROVIDER": "scripted"}, {"INVESTIGATOR_PROVIDER": "bedrock", "INVESTIGATOR_MODE": "single"}):
             with self.subTest(values), env(**values), mock.patch.object(bedrock_converse, "make_client") as make_client:

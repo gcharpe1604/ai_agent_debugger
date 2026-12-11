@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
-from agent_debugger_api.investigator import bedrock_converse
+from agent_debugger_api.investigator import anthropic_messages, bedrock_converse
 from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
 from agent_debugger_api.investigator.bedrock_converse import BedrockToolLoopProvider
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator
@@ -69,8 +69,32 @@ class LoopProviderTests(unittest.TestCase):
         self.assertNotIn("secret-value", str(raised.exception))
         self.assertIsNone(raised.exception.__cause__)
 
+    def test_anthropic_builds_the_messages_adapter_with_the_key_from_the_environment(self):
+        with mock.patch.object(anthropic_messages, "make_client", return_value=object()):
+            provider = loop_provider_from_env({"INVESTIGATOR_PROVIDER": " Anthropic ", "ANTHROPIC_API_KEY": "k"})
+        self.assertIsInstance(provider, anthropic_messages.AnthropicToolLoopProvider)
+        self.assertIsInstance(provider, ToolLoopProvider)
+        self.assertEqual((provider.name, provider.model_id), ("anthropic", "claude-haiku-5-5"))
+        with mock.patch.object(anthropic_messages, "make_client", return_value=object()):
+            provider = loop_provider_from_env(
+                {"INVESTIGATOR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k", "INVESTIGATOR_MODEL_ID": "claude-x"}
+            )
+        self.assertEqual(provider.model_id, "claude-x")
+
+    def test_anthropic_without_a_key_is_not_configured_and_makes_no_client(self):
+        with mock.patch.object(anthropic_messages, "make_client") as make_client, self.assertRaises(ProviderNotConfigured) as raised:
+            loop_provider_from_env({"INVESTIGATOR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": " "})
+        make_client.assert_not_called()
+        self.assertIsNone(raised.exception.__cause__)
+
+    def test_an_anthropic_client_that_cannot_be_built_is_not_configured_without_the_reason(self):
+        failure = ValueError("secret-value")
+        with mock.patch.object(anthropic_messages, "make_client", side_effect=failure), self.assertRaises(ProviderNotConfigured) as raised:
+            loop_provider_from_env({"INVESTIGATOR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "secret-value"})
+        self.assertNotIn("secret-value", str(raised.exception))
+
     def test_another_name_is_refused_without_repeating_it(self):
-        for name in ("anthropic", "openai", "secret-value"):  # the Anthropic adapter is deferred: no hook
+        for name in ("openai", "secret-value"):
             with self.assertRaises(ProviderNotConfigured) as raised:
                 loop_provider_from_env({"INVESTIGATOR_PROVIDER": name})
             self.assertNotIn("secret-value", str(raised.exception))
