@@ -68,7 +68,21 @@ function effortView(attempt) {
 // Unix ns string -> ms, or null.
 const millis = ns => /^\d{1,20}$/.test(ns ?? '') ? Number(BigInt(ns) / 1000000n) : null
 
-function citationView(evidence, index, spanNames, findingId) {
+// What the trace records in a field cited without a quote, or undefined. Not for payloads: the trace
+// read has no payload text. A span with several versions has no one value unless the citation names one.
+function recordedValue(evidence, versions) {
+  const stored = (versions?.get(evidence.span_id) || []).filter(item => !evidence.content_hash || item.content_hash === evidence.content_hash)
+  if (stored.length !== 1) return undefined
+  const [span] = stored
+  const value = {
+    status_code: () => span.status?.code, status_description: () => span.status?.description, error_type: () => span.error_type,
+    span_name: () => span.name, attempt: () => span.attempt, retry_of_span_id: () => span.retry_of_span_id,
+    attribute: () => span.attributes?.[evidence.key], event: () => span.events?.[evidence.event_index]?.name,
+  }[evidence.field]?.()
+  return value == null || value === '' ? undefined : String(value)
+}
+
+function citationView(evidence, index, { spanNames, versions }, findingId) {
   // The single-call path returns the analyzed value; the agent path returns the quote only.
   const value = typeof evidence.cited_value === 'string' ? evidence.cited_value : evidence.quote
   const quote = evidence.quote ?? evidence.cited_value
@@ -79,6 +93,7 @@ function citationView(evidence, index, spanNames, findingId) {
     title: evidence.span_name || spanNames.get(evidence.span_id) || `Span ${evidence.span_id}`, kind: 'Span', field: evidence.field + detail,
     // What the trace inspector needs to show the cited place.
     recordedField: evidence.field, key: evidence.key ?? undefined, text: typeof quote === 'string' ? quote : undefined,
+    value: typeof quote === 'string' ? quote : recordedValue(evidence, versions),
     spanId: evidence.span_id, contentHash: evidence.content_hash ?? undefined,
     ...(start >= 0 ? { quote, range: { start, end: start + quote.length } } : {}),
   }
@@ -95,7 +110,8 @@ function sourceView(evidence, snapshotId) {
   return { state: 'unavailable', snapshotId, reason: 'The cited value is not in the analyzed snapshot.' }
 }
 
-function attemptView(attempt, spanNames) {
+function attemptView(attempt, trace) {
+  const { spanNames } = trace
   const agent = attempt.mode === 'bounded_read_only'
   // What the evidence was checked against: the snapshot of a single call, or this attempt's own reads.
   const snapshotId = attempt.snapshot_hash ? attempt.snapshot_hash.slice(0, 12) : agent ? attempt.attempt_id.slice(0, 8) : 'not built'
@@ -118,7 +134,7 @@ function attemptView(attempt, spanNames) {
   }
   view.findings = attempt.findings.map((finding, index) => {
     const id = `F-${String(index + 1).padStart(2, '0')}`
-    const citations = finding.evidence.map((evidence, j) => citationView(evidence, j, spanNames, id))
+    const citations = finding.evidence.map((evidence, j) => citationView(evidence, j, trace, id))
     finding.evidence.forEach((evidence, j) => { view.sources[citations[j].id] = sourceView(evidence, snapshotId) })
     const suspect = finding.suspicious_span_id ? finding.suspicious_span_name || spanNames.get(finding.suspicious_span_id) || finding.suspicious_span_id : 'No single span'
     return {
@@ -149,8 +165,8 @@ export function createDurableInvestigations(fetcher, { readRun, project, onUnaut
     return response.ok ? providerView(await response.json()) : { kind: 'unknown', label: 'Not configured on the server' }
   }
   async function result(runId, attempt, signal) {
-    const { run, spanNames } = await readRun(runId, signal)
-    const view = attempt ? attemptView(attempt, spanNames) : null
+    const { run, ...trace } = await readRun(runId, signal)
+    const view = attempt ? attemptView(attempt, trace) : null
     if (view) attempts.set(view.id, view)
     return { run, state: view ? view.state : 'Not requested', attempts: view ? [view] : [], provider: view ? view.provider : await configured(signal) }
   }

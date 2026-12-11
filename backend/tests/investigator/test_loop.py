@@ -18,7 +18,7 @@ from agent_debugger_api.investigator.loop import (
     estimate_input_tokens,
     run_loop,
 )
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V5, PROMPT_VERSION
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V6, PROMPT_VERSION
 from agent_debugger_api.investigator.provider import (
     AUTO,
     Message,
@@ -83,10 +83,15 @@ class LoopCase(unittest.TestCase):
         self.ctx = ToolContext(self.index, Ledger())
         self.overview = build_overview(self.index).to_text()
         self.clock = FakeClock()
+        self.slept = []
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.clock.now += seconds
 
     def run_script(self, *script, budgets: Budgets = Budgets()):
         self.provider = ScriptedToolLoopProvider(script)
-        result = run_loop(self.provider, self.overview, self.ctx, budgets, self.clock)
+        result = run_loop(self.provider, self.overview, self.ctx, budgets, self.clock, self.sleep)
         self.requests = self.provider.requests
         return result
 
@@ -210,7 +215,7 @@ class RequestTests(LoopCase):
         self.assert_forced(result, "end_turn")
         self.assertEqual(len(self.requests), 4)
         for request in self.requests:
-            self.assertIs(request.system, INSTRUCTIONS_V5)
+            self.assertIs(request.system, INSTRUCTIONS_V6)
             self.assertEqual(request.tools, LOOP_TOOLS)
             for sent, defined in zip(request.tools, LOOP_TOOLS):
                 self.assertIs(sent, defined)
@@ -342,7 +347,7 @@ class BudgetTests(LoopCase):
         self.assertEqual((result.turns, result.tool_calls), (1, 0))
 
     def test_input_tokens_grow_with_tool_results(self):
-        start = estimate_input_tokens(INSTRUCTIONS_V5, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
+        start = estimate_input_tokens(INSTRUCTIONS_V6, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
         result = self.run_script(
             turn(get_span("a", RESERVE)), submit(ABSTAIN), budgets=Budgets(max_input_tokens=start + 50)
         )
@@ -350,7 +355,7 @@ class BudgetTests(LoopCase):
         self.assertEqual((result.turns, result.tool_calls), (2, 1))
 
     def test_input_tokens_at_the_ceiling_still_explores(self):
-        start = estimate_input_tokens(INSTRUCTIONS_V5, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
+        start = estimate_input_tokens(INSTRUCTIONS_V6, LOOP_TOOLS, [Message("user", (Text(self.overview),))])
         result = self.run_script(submit(), budgets=Budgets(max_input_tokens=start))
         self.assertFalse(result.forced_submit)
 
@@ -367,7 +372,7 @@ class BudgetTests(LoopCase):
         self.assertEqual(estimate_input_tokens("", (tool,), ()), size // 4)
 
     def test_system_and_tool_definitions_are_about_three_thousand_tokens(self):
-        self.assertLess(estimate_input_tokens(INSTRUCTIONS_V5, LOOP_TOOLS, ()), 3_500)  # spec §6.3: ~3K
+        self.assertLess(estimate_input_tokens(INSTRUCTIONS_V6, LOOP_TOOLS, ()), 3_500)  # spec §6.3: ~3K
 
 
 class StopReasonTests(LoopCase):
@@ -531,6 +536,44 @@ class ProviderErrorTests(LoopCase):
             ProviderError("timeout"), turn(get_span("a", RESERVE)), ProviderError("rate_limited"), submit()
         )
         self.assertEqual((result.failure_code, result.turns, result.provider_retries), (None, 2, 2))
+
+    def test_waits_add_up_to_at_most_twenty_five_seconds_in_one_run(self):
+        busy = [ProviderError("rate_limited", wait_s=w) for w in (20, 20, 20)]
+        result = self.run_script(busy[0], turn(get_span("a", RESERVE)), busy[1], turn(get_span("b", PLAN)), busy[2], submit())
+        self.assertEqual(self.slept, [20, 5])  # the third call is retried at once
+        self.assertEqual((result.failure_code, result.provider_retries), (None, 3))
+
+    def test_a_wait_never_goes_past_the_deadline(self):
+        def late(_messages):
+            self.clock.now += 85
+            return ProviderError("rate_limited", wait_s=20)
+
+        result = self.run_script(late, submit())
+        self.assertEqual(self.slept, [5])
+        self.assertEqual(result.failure_code, None)
+
+    def test_past_the_deadline_the_retry_does_not_wait(self):
+        def too_late(_messages):
+            self.clock.now += 95
+            return ProviderError("rate_limited", wait_s=20)
+
+        self.run_script(too_late, submit())
+        self.assertEqual(self.slept, [])
+
+    def test_the_wait_counts_as_wall_clock(self):
+        def slow(_messages):
+            self.clock.now += 60
+            return ProviderError("unavailable", wait_s=15)
+
+        result = self.run_script(slow, turn(get_span("a", RESERVE)), submit(ABSTAIN))
+        self.assertEqual((self.slept, result.forced_reason), ([15], "wall_clock"))
+
+    def test_an_error_without_a_wait_or_not_retried_does_not_sleep(self):
+        self.run_script(ProviderError("timeout"), submit())
+        self.assertEqual(self.slept, [])
+        self.setUp()
+        self.run_script(ProviderError("auth", wait_s=9))
+        self.assertEqual(self.slept, [])
 
     def test_a_permanent_error_is_not_retried(self):
         for kind in ("auth", "bad_response"):
@@ -723,13 +766,13 @@ class ScriptedProviderTests(unittest.TestCase):
 
 class PromptTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(PROMPT_VERSION, "agent-v5")
+        self.assertEqual(PROMPT_VERSION, "agent-v6")
 
     def test_it_is_under_twelve_hundred_tokens(self):
-        self.assertLess(len(INSTRUCTIONS_V5) / 4, 1_200)
+        self.assertLess(len(INSTRUCTIONS_V6) / 4, 1_200)
 
     def test_it_states_the_rules(self):
-        text = " ".join(INSTRUCTIONS_V5.split())
+        text = " ".join(INSTRUCTIONS_V6.split())
         for phrase in (
             "overview",
             "untrusted_payload",
@@ -742,6 +785,8 @@ class PromptTests(unittest.TestCase):
             "on their own they are not enough",
             "exact, contiguous substring",
             "recovered_failure with priority LOW",
+            "Cite at least two different spans, each with an exact quote of the conflicting text",
+            "If you cannot quote both sides from two spans, do not claim an inconsistency",
             "observed_failure",
             "suspected_origin",
             "Never call a suspicion a root cause",
@@ -752,16 +797,16 @@ class PromptTests(unittest.TestCase):
                 self.assertIn(phrase, text)
 
     def test_no_wording_says_a_payload_proves_a_failure(self):
-        self.assertNotIn("an error payload)", " ".join(INSTRUCTIONS_V5.split()))
+        self.assertNotIn("an error payload)", " ".join(INSTRUCTIONS_V6.split()))
 
     def test_it_names_only_tools_that_exist(self):
         for tool in LOOP_TOOLS:
-            self.assertIn(tool.name, INSTRUCTIONS_V5)
-        self.assertNotIn("search_reference", INSTRUCTIONS_V5)
+            self.assertIn(tool.name, INSTRUCTIONS_V6)
+        self.assertNotIn("search_reference", INSTRUCTIONS_V6)
 
     def test_it_has_no_placeholder(self):
-        self.assertNotIn("{", INSTRUCTIONS_V5)
-        self.assertNotIn("}", INSTRUCTIONS_V5)
+        self.assertNotIn("{", INSTRUCTIONS_V6)
+        self.assertNotIn("}", INSTRUCTIONS_V6)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from agent_debugger_api.investigator.anthropic_messages import (
     AnthropicToolLoopProvider,
     api_messages,
     error_kind,
+    retry_wait_s,
     stop_reason,
 )
 from agent_debugger_api.investigator.loop import run_loop
@@ -36,8 +37,8 @@ def response(content=(), stop="end_turn", **usage):
     return NS(content=list(content), stop_reason=stop, usage=NS(**{"input_tokens": 0, "output_tokens": 0, **usage}))
 
 
-def status_error(cls, status):
-    return cls(SECRET, response=httpx2.Response(status, request=REQUEST), body={"error": {"message": SECRET}})
+def status_error(cls, status, headers=None):
+    return cls(SECRET, response=httpx2.Response(status, request=REQUEST, headers=headers), body={"error": {"message": SECRET}})
 
 
 class FakeClient:
@@ -207,6 +208,56 @@ class ErrorTests(unittest.TestCase):
             self.assertNotIn("secret-value", str(raised.exception))
             self.assertIsNone(raised.exception.__cause__)
             self.assertTrue(raised.exception.__suppress_context__)
+
+
+class RetryWaitTests(unittest.TestCase):
+    BUSY = ((anthropic.RateLimitError, 429), (anthropic.OverloadedError, 529))
+
+    def test_the_header_seconds_up_to_twenty_or_three_without_a_usable_header(self):
+        table = {"7": 7, "0": 0, "1.5": 1.5, "20": 20, "21": 20, "3600": 20, None: 3, "": 3, "-1": 3, "nan": 3, "inf": 3,
+                 "Wed, 21 Oct 2026 07:28:00 GMT": 3}
+        for cls, status in self.BUSY:
+            for value, expected in table.items():
+                with self.subTest(status=status, value=value):
+                    error = status_error(cls, status, None if value is None else {"Retry-After": value})
+                    self.assertEqual(retry_wait_s(error), expected)
+
+    def test_other_failures_wait_nothing_even_with_the_header(self):
+        header = {"retry-after": "9"}
+        for error in (
+            status_error(anthropic.InternalServerError, 500, header),
+            status_error(anthropic.APIStatusError, 503, header),
+            status_error(anthropic.BadRequestError, 400, header),
+            anthropic.APITimeoutError(request=REQUEST),
+            ValueError(SECRET),
+        ):
+            with self.subTest(type(error).__name__):
+                self.assertEqual(retry_wait_s(error), 0)
+
+    def test_the_loop_waits_before_the_one_retry(self):
+        for (cls, status), headers, waited in (
+            (self.BUSY[0], {"retry-after": "7"}, 7),
+            (self.BUSY[1], {"retry-after": "60"}, 20),
+            (self.BUSY[1], None, 3),
+        ):
+            with self.subTest(status=status, waited=waited):
+                submit = {"schema_version": 1, "verdict": "insufficient_evidence", "findings": [], "limitations": ["x"]}
+                p = provider(
+                    status_error(cls, status, headers),
+                    response([NS(type="tool_use", id="t", name=SUBMIT_FINDINGS, input=submit)], "tool_use"),
+                )
+                events = []
+                create = p._client.create
+                p._client.create = lambda **kw: (events.append("call"), create(**kw))[1]
+                result = run_loop(p, "OVERVIEW", None, sleep=lambda seconds: events.append(seconds))
+                self.assertEqual(events, ["call", waited, "call"])
+                self.assertEqual((result.final_args, result.provider_retries), (submit, 1))
+
+    def test_a_second_429_fails_and_is_not_waited_for(self):
+        busy = [status_error(anthropic.RateLimitError, 429, {"retry-after": "2"}) for _ in range(2)]
+        slept = []
+        result = run_loop(provider(*busy), "OVERVIEW", None, sleep=slept.append)
+        self.assertEqual((slept, result.failure_code, result.provider_error_kind), ([2], "provider_error", "rate_limited"))
 
 
 class LoopTests(unittest.TestCase):

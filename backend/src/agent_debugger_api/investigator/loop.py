@@ -19,6 +19,10 @@ gets one turn less.
 same context again, plus one message, and be refused the same way. This differs
 from §6.2 of the spec (user decision 2026-12-08).
 
+A provider error may ask for a wait before its retry (`ProviderError.wait_s`).
+All waits of one run together stay within `max_retry_wait_s` and never go past
+the wall-clock deadline.
+
 The result is the arguments of `submit_findings` as the model sent them. They
 are not validated or grounded here, and nothing here is wired into the engine
 or the API yet.
@@ -36,7 +40,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .prompts import INSTRUCTIONS_V5
+from .prompts import INSTRUCTIONS_V6
 from .provider import (
     AUTO,
     TRANSIENT_KINDS,
@@ -77,6 +81,7 @@ class Budgets:
     max_input_tokens: int = 100_000  # estimated: characters of system, tools and messages / 4
     explore_max_tokens: int = 2048
     submit_max_tokens: int = 8192
+    max_retry_wait_s: float = 25.0  # all waits before retries in one run; they count as wall clock
 
 
 @dataclass(frozen=True)
@@ -144,6 +149,9 @@ class _Run:
     budgets: Budgets
     clock: Callable[[], float]
     messages: list[Message]
+    sleep: Callable[[float], None]
+    deadline: float
+    waited: float = 0.0
     steps: list[StepRecord] = field(default_factory=list)
     usage: Usage = Usage()
     turns: int = 0
@@ -158,6 +166,7 @@ class _Run:
         except ProviderError as error:
             if error.kind not in TRANSIENT_KINDS:
                 raise
+            self._wait(error.wait_s)
             self.retries += 1
             response = self._call(tool_choice, max_tokens)
         self.turns += 1
@@ -167,8 +176,14 @@ class _Run:
         )
         return response
 
+    def _wait(self, seconds: float) -> None:
+        seconds = min(seconds, self.budgets.max_retry_wait_s - self.waited, self.deadline - self.clock())
+        if seconds > 0:
+            self.waited += seconds
+            self.sleep(seconds)
+
     def _call(self, tool_choice: ToolChoice, max_tokens: int) -> StepResponse:
-        return self.provider.step(INSTRUCTIONS_V5, self.messages, LOOP_TOOLS, tool_choice, max_tokens)
+        return self.provider.step(INSTRUCTIONS_V6, self.messages, LOOP_TOOLS, tool_choice, max_tokens)
 
     def result(self, final_args: dict | None = None, failure: FailureCode | None = None, kind: str | None = None) -> LoopResult:
         return LoopResult(
@@ -184,14 +199,14 @@ class _Run:
             provider_retries=self.retries,
         )
 
-    def budget_reached(self, deadline: float) -> ForcedReason | None:
+    def budget_reached(self) -> ForcedReason | None:
         if self.turns >= self.budgets.max_turns - 1:
             return "turns"
         if self.tool_calls >= self.budgets.max_tool_calls:
             return "tool_calls"
-        if self.clock() > deadline - self.budgets.submit_reserve_s:
+        if self.clock() > self.deadline - self.budgets.submit_reserve_s:
             return "wall_clock"
-        if estimate_input_tokens(INSTRUCTIONS_V5, LOOP_TOOLS, self.messages) > self.budgets.max_input_tokens:
+        if estimate_input_tokens(INSTRUCTIONS_V6, LOOP_TOOLS, self.messages) > self.budgets.max_input_tokens:
             return "input_tokens"
         return None
 
@@ -245,10 +260,9 @@ class _Run:
         return self.result(failure="invalid_output")
 
     def run(self) -> LoopResult:
-        deadline = self.clock() + self.budgets.wall_clock_s
         reminded = False
         while True:
-            reason = self.budget_reached(deadline)
+            reason = self.budget_reached()
             if reason is not None:
                 return self.force_submit(reason)
             response = self.step(AUTO, self.budgets.explore_max_tokens)
@@ -280,9 +294,11 @@ def run_loop(
     tool_ctx: ToolContext,
     budgets: Budgets = Budgets(),
     clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> LoopResult:
     """Run one investigation's tool loop. Never raises for a provider failure: see `failure_code`."""
-    run = _Run(provider, tool_ctx, budgets, clock, [Message("user", (Text(overview_text),))])
+    messages = [Message("user", (Text(overview_text),))]
+    run = _Run(provider, tool_ctx, budgets, clock, messages, sleep, clock() + budgets.wall_clock_s)
     try:
         return run.run()
     except ProviderError as error:

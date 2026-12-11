@@ -28,7 +28,7 @@ from agent_debugger_api.investigator.bedrock_converse import (
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator
 from agent_debugger_api.investigator.ledger import Ledger
 from agent_debugger_api.investigator.loop import BUDGET_MESSAGE, LOOP_TOOLS, SUBMIT_REMINDER, Budgets, run_loop
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V5
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V6
 from agent_debugger_api.investigator.provider import (
     AUTO,
     Message,
@@ -109,7 +109,7 @@ def provider(*answers):
 
 
 def step(bedrock, messages=None, choice=AUTO, max_tokens=2048):
-    return bedrock.step(INSTRUCTIONS_V5, messages or [Message("user", (Text("overview"),))], LOOP_TOOLS, choice, max_tokens)
+    return bedrock.step(INSTRUCTIONS_V6, messages or [Message("user", (Text("overview"),))], LOOP_TOOLS, choice, max_tokens)
 
 
 def explored():
@@ -165,7 +165,7 @@ class RequestShapeTests(unittest.TestCase):
 
     def test_a_cache_point_follows_the_system_text_and_the_overview_and_nothing_else(self):
         for call in self.calls:
-            self.assertEqual(call["system"], [{"text": INSTRUCTIONS_V5}, CACHE_POINT])
+            self.assertEqual(call["system"], [{"text": INSTRUCTIONS_V6}, CACHE_POINT])
             first = call["messages"][0]
             self.assertEqual((first["role"], first["content"]), ("user", [{"text": "OVERVIEW TEXT"}, CACHE_POINT]))
             later = [block for message in call["messages"][1:] for block in message["content"]]

@@ -14,7 +14,7 @@ import investigator_smoke
 from botocore.exceptions import ClientError, NoCredentialsError, ReadTimeoutError
 
 from agent_debugger_api.investigator.bedrock_converse import DEFAULT_MODEL_ID
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V5
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V6
 
 SECRET = "ABSKsynthetic-bedrock-key-0123456789"
 ENV = {"AWS_REGION": "us-west-2", "AWS_BEARER_TOKEN_BEDROCK": SECRET}
@@ -118,6 +118,15 @@ class FixtureTests(unittest.TestCase):
         (retry,) = [record for record in records if record.retry_of_span_id is not None]
         self.assertEqual((retry.retry_of_span_id, retry.status_code.value), (failed.span_id, "OK"))
 
+    def test_the_rag_04_fixture_is_an_answer_that_contradicts_its_document(self):
+        records = investigator_smoke.load_fixture(investigator_smoke.FIXTURES["RAG-04"])
+        self.assertEqual(len({record.trace_id for record in records}), 1)
+        self.assertEqual({record.status_code.value for record in records}, {"OK"})
+        (search,) = [record for record in records if record.span_name == "ScenarioAwareRetriever.search"]
+        (answer,) = [record for record in records if record.span_name == "controlled.generate_answer"]
+        self.assertIn("restored for 14 days", search.output_payload)
+        self.assertIn("30 days", answer.output_payload)
+
     def test_scenario_picks_the_trace(self):
         def submit_the_recovered(kwargs):
             (row,) = [r for r in results(kwargs)["t1"]["rows"]]
@@ -207,7 +216,7 @@ class AgentRunTests(unittest.TestCase):
 
     def test_no_prompt_payload_finding_text_or_key_is_printed(self):
         _, out, _, _ = run(answers=[BARE, WARM, LIST_ERRORS, read_the_failure, submit_the_failure])
-        for text in (SECRET, "model text", EXPLANATION, "quantity", "reserve", INSTRUCTIONS_V5[:40]):
+        for text in (SECRET, "model text", EXPLANATION, "quantity", "reserve", INSTRUCTIONS_V6[:40]):
             self.assertNotIn(text, out)
 
     def test_a_rejected_candidate_is_printed_by_its_code(self):
@@ -435,7 +444,7 @@ class AnthropicSmokeTests(unittest.TestCase):
         self.assertEqual(client.calls[1]["tool_choice"], {"type": "tool", "name": "submit_findings"})
         self.assertIn("agent: status=completed outcome=findings failure_code=None failure_detail=None", out)
         self.assertIn("agent: kept=[('observed_failure', 'HIGH')]", out)
-        for text in (A_SECRET, "model text", EXPLANATION, INSTRUCTIONS_V5[:40]):
+        for text in (A_SECRET, "model text", EXPLANATION, INSTRUCTIONS_V6[:40]):
             self.assertNotIn(text, out)
 
     def test_a_provider_failure_in_the_anthropic_run_exits_with_its_code(self):

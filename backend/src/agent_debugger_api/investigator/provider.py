@@ -30,11 +30,13 @@ class ProviderError(Exception):
     """The investigator's own provider failed. Never a finding, never evidence.
 
     The engine stores `kind` only; the message stays in the process.
+    `wait_s` is how long to wait before retrying; 0 retries at once.
     """
 
-    def __init__(self, kind: ProviderErrorKind, message: str = "") -> None:
+    def __init__(self, kind: ProviderErrorKind, message: str = "", *, wait_s: float = 0.0) -> None:
         super().__init__(message or kind)
         self.kind = kind
+        self.wait_s = wait_s
 
 
 @dataclass(frozen=True)
