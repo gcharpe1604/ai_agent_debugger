@@ -3,9 +3,12 @@
 .investigation-provider { color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-control); padding: 1px var(--space-2); }
 .investigation-control [role="alert"] { margin: 0; white-space: normal; }
 .investigation-details > summary { color: var(--color-text-secondary); }
-.investigation-details .trace-popover { white-space: normal; }
-.investigation-details .trace-popover h2 { font-size: var(--text-base); margin-top: var(--space-3); }
-.investigation-details .trace-popover p { margin: var(--space-2) 0; overflow-wrap: anywhere; }
+.investigation-popover { white-space: normal; overflow-wrap: anywhere; }
+.investigation-popover h2 { font-size: var(--text-base); font-weight: 600; }
+.investigation-popover p.muted { color: var(--color-muted); }
+.investigation-findings { list-style: none; margin: var(--space-2) 0 0; padding: 0; font-size: var(--text-sm); }
+.investigation-findings li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) 0; }
+.investigation-findings a { color: var(--color-accent); font-weight: 600; min-width: 0; }
 .evidence-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .evidence-attempt { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-height: 32px; margin: 0 var(--space-4) var(--space-2); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-2); font-size: var(--text-xs); line-height: var(--leading); color: var(--color-text-secondary); }
 .evidence-attempt label { display: flex; align-items: center; gap: var(--space-2); }

@@ -530,6 +530,61 @@ describe('investigation control: polling, failure, retry, steps', () => {
     expect((await within(panel).findAllByRole('listitem')).length).toBe(7)
   })
 
+  async function popover(latest) {
+    const user = mount(fetcher({ latest: ok(latest) }))
+    await user.click(await screen.findByLabelText('Investigation details'))
+    const headline = await screen.findByRole('heading', { level: 2 })  // throws when there is more than one
+    return { headline: headline.textContent, dialog: headline.closest('.investigation-popover') }
+  }
+  const times = (dialog, text) => dialog.textContent.split(text).length - 1
+  const NOTE = "No model was called: INVESTIGATOR_PROVIDER is 'scripted'."
+  const empty = (outcome, limitations) => abstained({ outcome, limitations, provider: bedrock })
+
+  it.each([
+    ['no_issue_found', 'No issue found'],
+    ['insufficient_evidence', 'Not enough evidence to conclude'],
+  ])('headlines %s as "%s" and shows the limitations once', async (outcome, text) => {
+    const { headline, dialog } = await popover(empty(outcome, ['Payloads were not captured.', 'Two spans are missing.']))
+    expect(headline).toBe(text)
+    expect(times(dialog, 'Payloads were not captured. Two spans are missing.')).toBe(1)
+    expect(times(dialog, NOTE)).toBe(0)
+    expect(within(dialog).queryByRole('list', { name: 'Findings' })).toBeNull()
+  })
+
+  it('says that no issue found does not mean the run is correct, when the attempt gave no limitations', async () => {
+    const { dialog } = await popover(empty('no_issue_found', []))
+    expect(times(dialog, 'This does not establish that the run is correct.')).toBe(1)
+  })
+
+  it('lists the findings, each linked to its evidence, with the limitations once', async () => {
+    const [first] = agentAttempt().findings
+    const second = { ...first, candidate_index: 1, claim_type: 'recovered_failure', priority: 'LOW' }
+    const { headline, dialog } = await popover(agentAttempt({ findings: [first, second], limitations: ['Only the failed call was read.'], provider: bedrock }))
+    expect(headline).toBe('2 findings')
+    const rows = within(within(dialog).getByRole('list', { name: 'Findings' })).getAllByRole('listitem')
+    expect(rows.map(row => row.textContent)).toEqual(['Observed failure · LocalTools.invokeHigh', 'Recovered failure · LocalTools.invokeLow'])
+    const href = within(rows[1]).getByRole('link').getAttribute('href')
+    expect(href).toContain('/evidence')
+    expect(href).toContain('evidenceFinding=F-02')
+    expect(times(dialog, 'Only the failed call was read.')).toBe(1)
+  })
+
+  it('shows a failed attempt with its failure message and no limitations', async () => {
+    const { headline, dialog } = await popover({ ...failedAttempt('provider_refused'), provider: bedrock })
+    expect(headline).toBe('Investigation failed')
+    expect(times(dialog, 'The model declined to answer. No findings were stored. Trace data remains available.')).toBe(1)
+    expect(dialog.textContent).not.toMatch(/Grounding checked/)
+  })
+
+  it('keeps the scripted-provider note as one muted line', async () => {
+    const { headline, dialog } = await popover(abstained({ limitations: [NOTE, 'Payloads were not captured.'] }))
+    expect(headline).toBe('Not enough evidence to conclude')
+    expect(within(dialog).getByText(NOTE).className).toBe('muted')
+    expect(times(dialog, 'No model was called')).toBe(1)
+    expect(times(dialog, 'Scripted stub')).toBe(0)
+    expect(times(dialog, 'Payloads were not captured.')).toBe(1)
+  })
+
   it('has no step panel and no counters for a single-call attempt', async () => {
     const user = mount(fetcher({ latest: ok(attempt({ findings: [], rejected: [], outcome: 'insufficient_evidence' })) }))
     await user.click(await screen.findByLabelText('Investigation details'))
