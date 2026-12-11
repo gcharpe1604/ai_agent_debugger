@@ -141,7 +141,6 @@ function attemptView(attempt, trace) {
       id, title: `${claimLabel(finding.claim_type)} · ${suspect}`, claimType: finding.claim_type, spanId: finding.suspicious_span_id || null, spanName: suspect, category: sentence(finding.category),
       priority: PRIORITY[finding.priority] || finding.priority, explanation: finding.explanation,
       limitation: finding.limitations.join(' ') || fallback, limitations: finding.limitations, citations,
-      relations: (finding.relations || []).map(item => ({ kind: item.kind, from: item.from_span_id, to: item.to_span_id })),
     }
   })
   return view

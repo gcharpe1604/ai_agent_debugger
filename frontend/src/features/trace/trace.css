@@ -210,8 +210,8 @@
 /* A span an investigation finding is about: a flag in the priority's colour. */
 .finding-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: var(--radius-control); background: var(--color-subtle); color: var(--color-text-secondary); }
 .finding-badge .icon { width: 12px; height: 12px; }
-:is(.finding-badge, .priority-badge)[data-priority="HIGH"] { background: var(--color-danger-surface); color: var(--color-danger); }
-:is(.finding-badge, .priority-badge)[data-priority="MEDIUM"] { background: var(--color-warning-surface); color: var(--color-warning); }
+.finding-badge[data-priority="HIGH"] { background: var(--color-danger-surface); color: var(--color-danger); }
+.finding-badge[data-priority="MEDIUM"] { background: var(--color-warning-surface); color: var(--color-warning); }
 .trace-workbench[data-mode="split"] .span-inspector { border-left: 0; }
 @container (max-width: 390px) {
   .trace-toolbar { flex-wrap: wrap; height: auto; padding: var(--space-2); }

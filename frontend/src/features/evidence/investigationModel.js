@@ -10,18 +10,45 @@ export const sortFindings = findings => [...findings].sort((a, b) => rank(a.prio
 // story of another failure, and a recovered retry or a coverage note is not a failure.
 const isFailure = finding => ['observed_failure', 'inconsistency'].includes(finding.claimType) && rank(finding.priority) < 2
 
-// The panel's headline for a finished attempt.
+// The sentences of a text. A full stop after one of these abbreviations does not end one.
+const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|vs|cf|approx)\.$/i
+function sentences(text) {
+  const list = []
+  for (const piece of String(text ?? '').trim().split(/(?<=[.!?]["'”’)\]]*)\s+/)) {
+    if (list.length && ABBREVIATION.test(list.at(-1))) list.push(`${list.pop()} ${piece}`)
+    else if (piece) list.push(piece)
+  }
+  return list
+}
+// About 100 characters, cut at a word. A sentence only a little longer stays whole.
+const HEADLINE = 100
+function shorten(text) {
+  const characters = [...text]
+  if (characters.length <= HEADLINE * 1.1) return text
+  const cut = characters.slice(0, HEADLINE).join('')
+  return cut.replace(/\s+\S*$/, '').replace(/[\s,;:.–—-]+$/, '') + '…'
+}
+// An explanation for a first read: its first sentence, the one or two after it, and, when that leaves
+// something out, what "more" shows instead of `detail`.
+export function summarize(explanation) {
+  const [first = '', ...others] = sentences(explanation)
+  const text = shorten(first), detail = others.slice(0, 2).join(' ')
+  const more = text !== first ? [first, ...others].join(' ') : others.length > 2 ? others.join(' ') : null
+  return { text, detail, more }
+}
+
+// What a finished attempt says at the top of the panel: its icon's kind and one plain sentence.
+// With findings, the sentence is the most important finding's own.
 export function verdict(attempt) {
   const findings = attempt?.findings || []
-  if (attempt?.state === 'Failed') return { kind: 'failed', text: 'Investigation failed' }
-  if (findings.length) {
-    const failures = findings.filter(isFailure).length
-    return failures ? { kind: 'failures', text: `${plural(failures, 'failure')} found` } : { kind: 'findings', text: plural(findings.length, 'finding') }
-  }
-  if (attempt?.outcome === 'no_issue_found') return { kind: 'clear', text: 'No issue found' }
-  if (attempt?.outcome === 'insufficient_evidence') return { kind: 'unsure', text: 'Not enough evidence to conclude' }
+  if (attempt?.state === 'Failed') return { kind: 'failed', ...summarize(attempt.error || 'The investigation failed.') }
+  if (findings.length) return { kind: findings.some(isFailure) ? 'failures' : 'findings', ...findingSummary(sortFindings(findings)[0]) }
+  if (attempt?.outcome === 'no_issue_found') return { kind: 'clear', text: 'No problems found in this run.' }
+  if (attempt?.outcome === 'insufficient_evidence') return { kind: 'unsure', text: 'Not enough recorded data to say what went wrong.' }
   return { kind: 'unsure', text: 'No grounded findings returned' }
 }
+export const findingKind = finding => isFailure(finding) ? 'failures' : 'findings'
+export const findingSummary = finding => summarize(finding.explanation || finding.title)
 
 // Everything the run could not check, each text once: the attempt's own limits, then those of its findings.
 export function limitationList(attempt) {
@@ -34,16 +61,6 @@ export function spanPriorities(findings = []) {
   const badges = new Map()
   for (const finding of sortFindings(findings)) if (finding.spanId && !badges.has(finding.spanId)) badges.set(finding.spanId, String(finding.priority).toUpperCase())
   return badges
-}
-
-// "Under: Plan · Retry of: Pay · attempt 1": a finding's verified links, told from its own span.
-export function relationLine(finding, spanName) {
-  const own = finding.spanId
-  return (finding.relations || []).map(({ kind, from, to }) => {
-    if (kind === 'parent_of') return to === own ? `Under: ${spanName(from)}` : from === own ? `Contains: ${spanName(to)}` : `${spanName(to)} is under ${spanName(from)}`
-    if (kind === 'retry_of') return from === own ? `Retry of: ${spanName(to)}` : to === own ? `Retried by: ${spanName(from)}` : `${spanName(from)} is a retry of ${spanName(to)}`
-    return `Linked to: ${spanName(from === own ? to : from)}`
-  }).join(' · ')
 }
 
 const tokens = count => count < 1000 ? plural(count, 'token') : `${(count / 1000).toFixed(1)}k tokens`
