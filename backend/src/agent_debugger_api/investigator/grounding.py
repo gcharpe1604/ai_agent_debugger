@@ -59,7 +59,8 @@ Contract
 - Pure: the same inputs give the same result, and no input is changed (the
   snapshot and the output are frozen pydantic models; the index and the ledger
   are only read).
-- A candidate that fails a reject rule is dropped whole. A grounded finding
+- A candidate that fails a reject rule is dropped whole; a relation that does
+  not hold is removed from its candidate (R7). A grounded finding
   never contains a reference that was not checked.
 - Grounding does not prove the explanation is right or that the cited step
   caused the outcome (§6.5).
@@ -112,13 +113,14 @@ RejectionCode = Literal[
     "unknown_field",  # R4
     "field_not_recorded",  # R5
     "quote_mismatch",  # R6
-    "unknown_relationship",  # R7
+    "unknown_relationship",  # R7, no longer emitted (see "relation_dropped"); attempts stored before 2026-12-11 have it
     "unsupported_suspect",  # R8
     "no_failure_evidence",  # R9
     "insufficient_evidence",  # R10
     "unsupported_suspicion",  # R11
 ]
 AdjustmentCode = Literal[
+    "relation_dropped",  # R7: at least one relation of the candidate was not verified and was removed
     "clamped_recovered_retry",  # A1
     "clamped_suspicion",  # A2
     "clamped_priority",  # A3
@@ -128,7 +130,7 @@ AdjustmentCode = Literal[
 Outcome = Literal["findings", "no_issue_found", "insufficient_evidence"]
 
 # Every report code, in the order `ground` can emit them for one candidate: one
-# rejection, or A1 to A3, then A4, then A5.
+# rejection, or relation_dropped, then A1 to A3, then A4, then A5.
 REPORT_CODES: tuple[str, ...] = (*get_args(RejectionCode), *get_args(AdjustmentCode))
 
 
@@ -174,7 +176,7 @@ class GroundingReportEntry(_Model):
 
     candidate_index: int
     code: RejectionCode | AdjustmentCode
-    kept: bool  # False for R1 to R11 and for A4 (duplicate); True for A1 to A3 and A5
+    kept: bool  # False for a rejection and for A4 (duplicate); True for relation_dropped, A1 to A3 and A5
 
 
 class GroundingResult(_Model):
@@ -609,8 +611,19 @@ def _r6_quote_found(evidence: Evidence, candidate: CandidateFinding) -> bool:
     return all(evidence.quote_found(ref) for ref in candidate.evidence if ref.quote is not None)
 
 
-def _r7_relations_exist(evidence: Evidence, candidate: CandidateFinding) -> bool:
-    return all(evidence.relation_holds(relation) for relation in candidate.relations)
+def relation_supported(evidence: Evidence, relation: Relation) -> bool:
+    """R7: both endpoints are in the trace and were shown to the model, and the edge is recorded."""
+    endpoints = (relation.from_span_id, relation.to_span_id)
+    return all(evidence.in_trace(s) and evidence.seen(s) for s in endpoints) and evidence.relation_holds(relation)
+
+
+def drop_relations(evidence: Evidence, candidate: CandidateFinding) -> tuple[CandidateFinding, tuple[Relation, ...]]:
+    """The candidate with only its supported relations, and the ones removed."""
+    dropped = tuple(relation for relation in candidate.relations if not relation_supported(evidence, relation))
+    if not dropped:
+        return candidate, ()
+    kept = tuple(relation for relation in candidate.relations if relation not in dropped)
+    return candidate.model_copy(update={"relations": kept}), dropped
 
 
 def _r8_suspect_has_evidence(evidence: Evidence, candidate: CandidateFinding) -> bool:
@@ -658,7 +671,6 @@ _RULES: tuple[tuple[RejectionCode, Callable[[Evidence, CandidateFinding], bool]]
     ("unknown_field", _r4_attribute_exists),
     ("field_not_recorded", _r5_field_recorded),
     ("quote_mismatch", _r6_quote_found),
-    ("unknown_relationship", _r7_relations_exist),
     ("unsupported_suspect", _r8_suspect_has_evidence),
     ("no_failure_evidence", _r9_failure_evidence),
     ("insufficient_evidence", _r10_two_payload_quotes),
@@ -671,10 +683,11 @@ def reject_code(source: Evidence | Snapshot, candidate: CandidateFinding) -> Rej
 
     The rules run in this order and the first failure wins. The wording below
     is for a snapshot; the module docstring says what a ledger changes.
+    Unsupported relations (R7) are set aside first: they never reject a
+    candidate themselves, and they do not count for R11.
 
-    R1  unknown_span          every evidence span_id, the suspicious_span_id and
-                              every relation endpoint is a rendered span of this
-                              snapshot. A collapsed span is not rendered. An ID
+    R1  unknown_span          every evidence span_id and the suspicious_span_id
+                              is a rendered span of this snapshot. A collapsed span is not rendered. An ID
                               from another trace is not in this snapshot.
         unseen_span           ledger evidence only: each of those spans was
                               returned by a tool. Checked after unknown_span
@@ -693,7 +706,10 @@ def reject_code(source: Evidence | Snapshot, candidate: CandidateFinding) -> Rej
                               from the omitted middle of a long payload fails,
                               and so does a quote that contains the snapshot's
                               omission marker ("…[N chars omitted]…").
-    R7  unknown_relationship  parent_of: `to` has `from` as parent_span_id.
+    R7  (relation_dropped)    not a rejection: `ground` removes a relation that
+                              does not hold, or with an endpoint that is unknown
+                              or unseen, and keeps checking the candidate.
+                              parent_of: `to` has `from` as parent_span_id.
                               retry_of: `from` has retry_of_span_id = `to`.
                               link: `from` has a link to `to`.
     R8  unsupported_suspect   suspicious_span_id, when given, has at least one
@@ -713,6 +729,7 @@ def reject_code(source: Evidence | Snapshot, candidate: CandidateFinding) -> Rej
                               their parent by two parent_of relations).
     """
     evidence = as_evidence(source)
+    candidate, _ = drop_relations(evidence, candidate)
     for code, satisfied in _RULES:
         if not satisfied(evidence, candidate):
             return code
@@ -812,7 +829,9 @@ def ground(source: Evidence | Snapshot, output: InvestigatorOutput) -> Grounding
     `source` is a `Snapshot` (single-call path) or an `Evidence` such as
     `LedgerEvidence` (agent loop).
 
-    For each candidate, in order: `reject_code`; a rejected candidate adds a
+    For each candidate, in order: unsupported relations are removed (one
+    "relation_dropped" entry, kept=True, if the candidate is then not
+    rejected); `reject_code`; a rejected candidate adds a
     report entry (kept=False) and nothing else. A passing candidate goes
     through `adjust`; each adjustment adds a report entry (kept=True).
     A4: a second finding with the same (suspicious_span_id, category) as an
@@ -846,10 +865,13 @@ def ground(source: Evidence | Snapshot, output: InvestigatorOutput) -> Grounding
     seen: set[tuple[str, str]] = set()
 
     for index, candidate in enumerate(output.findings):
+        candidate, dropped = drop_relations(evidence, candidate)  # R7
         code = reject_code(evidence, candidate)
         if code is not None:
             report.append(GroundingReportEntry(candidate_index=index, code=code, kept=False))
             continue
+        if dropped:
+            report.append(GroundingReportEntry(candidate_index=index, code="relation_dropped", kept=True))
         finding, adjustments = adjust(evidence, index, candidate)
         report.extend(GroundingReportEntry(candidate_index=index, code=a, kept=True) for a in adjustments)
         if finding.suspicious_span_id is not None:  # A4: only a finding with a suspect can duplicate another

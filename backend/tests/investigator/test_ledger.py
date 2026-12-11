@@ -478,3 +478,25 @@ class DirectRecordTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverviewRecordTests(unittest.TestCase):
+    def test_the_overview_is_call_0_its_spans_are_seen_and_its_descriptions_are_texts(self):
+        ledger = Ledger()
+        ledger.record_overview([sid(ROOT), sid(RESERVE), sid(ROOT)], [(sid(RESERVE), None, "reserve\r\nfailed"), (sid(ROOT), None, "")])
+        (call,) = ledger.calls
+        self.assertEqual((call.call_no, call.tool, call.args_json, call.span_ids), (0, "overview", "{}", (sid(ROOT), sid(RESERVE))))
+        self.assertTrue(ledger.seen(sid(RESERVE)))
+        self.assertFalse(ledger.seen(sid(PLAN)))
+        (text,) = ledger.entries
+        self.assertEqual((text.field, text.text, text.raw, text.offset_start, text.offset_end), ("status_description", "reserve\nfailed", "reserve\r\nfailed", 0, 15))
+        self.assertEqual(text.sha256, sha256_of("reserve\r\nfailed"))
+        self.assertTrue(ledger.quote_found(sid(RESERVE), "status_description", "reserve\nfailed"))
+        self.assertFalse(ledger.quote_found(sid(RESERVE), "input_payload", "reserve"))
+
+    def test_a_tool_call_after_the_overview_keeps_its_own_number(self):
+        ctx = context(*failed_tool_trace())
+        ctx.ledger.record_overview([sid(RESERVE)], [])
+        get_span(ctx, RESERVE, "status")
+        self.assertEqual([(c.call_no, c.tool) for c in ctx.ledger.calls], [(0, "overview"), (1, "get_span")])
+        self.assertEqual(ctx.ledger.seen_span_ids, (sid(RESERVE),))

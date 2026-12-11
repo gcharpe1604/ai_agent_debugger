@@ -62,8 +62,8 @@ GROUNDED = finding(
 )
 # Kept, with its priority lowered: A5 caps a completeness claim at LOW.
 CAPPED = finding(category="telemetry_incomplete", claim_type="completeness", suspicious_span_id=None, priority="HIGH")
-# Rejected: the plan span is in the trace and no tool returned it.
-UNSEEN = finding(suspicious_span_id=sid(PLAN), evidence=[evidence(PLAN)])
+# Rejected: the overview showed the plan span, and it recorded no failure.
+NO_FAILURE = finding(suspicious_span_id=sid(PLAN), evidence=[evidence(PLAN)])
 
 
 def script(*findings, limitations=()):
@@ -83,7 +83,7 @@ def attempt_record(**overrides) -> AnalysisAttempt:
         "mode": "bounded_read_only",
         "provider_name": "stub-scripted-loop",
         "model_id": "scripted-1",
-        "prompt_version": "agent-v3",
+        "prompt_version": "agent-v5",
         "created_at": 1_000,
     }
     fields.update(overrides)
@@ -119,7 +119,7 @@ class RoundTripTests(StoreCase):
         self.assertIsInstance(self.store, AttemptStore)
 
     def test_a_completed_attempt_reads_back_as_the_engine_produced_it(self):
-        attempt = self.investigate(script(GROUNDED, CAPPED, UNSEEN, limitations=["Only one span was read."]))
+        attempt = self.investigate(script(GROUNDED, CAPPED, NO_FAILURE, limitations=["Only one span was read."]))
         self.assertEqual((attempt.status, attempt.outcome), ("completed", "findings"))
         self.assertEqual([finding.candidate_index for finding in attempt.findings], [0, 1])
         self.assertEqual(
@@ -127,7 +127,7 @@ class RoundTripTests(StoreCase):
             (
                 GroundingReportEntry(candidate_index=1, code="clamped_priority", kept=True),
                 GroundingReportEntry(candidate_index=1, code="clamped_claim_priority", kept=True),
-                GroundingReportEntry(candidate_index=2, code="unseen_span", kept=False),
+                GroundingReportEntry(candidate_index=2, code="no_failure_evidence", kept=False),
             ),
         )
         self.assertEqual(attempt.span_names, {sid(RESERVE): "span-5", sid(AGENT): "span-2"})
@@ -143,7 +143,7 @@ class RoundTripTests(StoreCase):
             (row.id, row.user_id, row.project_id, row.trace_id, row.status, row.outcome),
             (attempt.attempt_id, USER_A, PROJECT_A, TRACE_1, "completed", "findings"),
         )
-        self.assertEqual((row.provider, row.model_id, row.prompt_version), ("stub-scripted-loop", "scripted-1", "agent-v3"))
+        self.assertEqual((row.provider, row.model_id, row.prompt_version), ("stub-scripted-loop", "scripted-1", "agent-v5"))
         self.assertEqual((row.turns, row.tool_calls, row.forced_submit, row.forced_reason), (3, 3, False, None))
         self.assertEqual((row.failure_code, row.failure_detail, row.grammar_cold), (None, None, None))
         self.assertEqual((row.created_at, row.started_at, row.finished_at), (attempt.created_at, attempt.started_at, attempt.finished_at))
@@ -211,6 +211,24 @@ class RoundTripTests(StoreCase):
             self.assertEqual((row.kind, row.chunk_id, row.content_hash), ("tool_call", None, text.content_hash))
         payload = [row for row in rows if row.field == "input_payload"]
         self.assertEqual([(row.span_id, row.text, row.tool) for row in payload], [(sid(RESERVE), RESERVE_INPUT, "get_span")])
+
+    def test_a_dropped_relation_is_stored_as_its_code_and_the_relation_is_not(self):
+        bad = {"kind": "parent_of", "from_span_id": sid(RESERVE), "to_span_id": sid(AGENT)}
+        attempt = self.investigate(script(dict(GROUNDED, relations=[*GROUNDED["relations"], bad])))
+        read_back = self.store.get(attempt.attempt_id)
+        self.assertEqual(read_back.grounding_report, (GroundingReportEntry(candidate_index=0, code="relation_dropped", kept=True),))
+        self.assertEqual([r.model_dump() for r in read_back.findings[0].relations], GROUNDED["relations"])
+
+    def test_overview_texts_are_stored_on_step_0_as_call_overview(self):
+        described = [
+            record.model_copy(update={"status_description": "reserve rejected quantity 0"}) if record.span_id == sid(RESERVE) else record
+            for record in failed_tool_trace()
+        ]
+        self.traces = InMemoryTraceStore(content_hash)
+        self.traces.insert_spans(described)
+        self.investigate(script(GROUNDED))
+        rows = self.sql("SELECT step_no, call_id, span_id, field, text FROM investigation_ledger WHERE step_no = 0")
+        self.assertEqual([tuple(row) for row in rows], [(0, "overview", sid(RESERVE), "status_description", "reserve rejected quantity 0")])
 
     def test_a_failed_attempt_keeps_its_code_and_steps_and_no_ledger_text(self):
         attempt = self.investigate([turn(fetch("g", RESERVE)), ProviderError("auth", "provider text sk-secret")])
@@ -423,7 +441,7 @@ class StartupSweepTests(StoreCase):
         self.assertEqual(self.other.steps(running.attempt_id), [])
 
     def test_finished_attempts_are_left_as_they_are(self):
-        completed = self.investigate(script(GROUNDED, UNSEEN))  # a kept finding and a rejected one
+        completed = self.investigate(script(GROUNDED, NO_FAILURE))  # a kept finding and a rejected one
         failed = self.investigate([ProviderError("auth", "x")])
         self.assertEqual((completed.status, failed.status, failed.failure_code), ("completed", "failed", "provider_error"))
         # As stored (a row does not keep provider_calls), so the comparison is with the read before the sweep.
@@ -464,11 +482,11 @@ class StartupSweepTests(StoreCase):
 class CascadeTests(StoreCase):
     def setUp(self):
         super().setUp()
-        self.attempt = self.investigate(script(GROUNDED, UNSEEN))
+        self.attempt = self.investigate(script(GROUNDED, NO_FAILURE))
         self.assertTrue(all(self.count(table) > 0 for table in TABLES))
 
     def test_deleting_an_attempt_deletes_its_steps_ledger_findings_and_rejections(self):
-        other = self.investigate(script(GROUNDED, UNSEEN))
+        other = self.investigate(script(GROUNDED, NO_FAILURE))
         self.sql("DELETE FROM investigation_attempts WHERE id = :id", id=self.attempt.attempt_id)
         for table in TABLES:
             self.assertEqual(self.sql(f"SELECT DISTINCT attempt_id FROM {table}"), [(other.attempt_id,)], table)

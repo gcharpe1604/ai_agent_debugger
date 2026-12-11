@@ -60,7 +60,7 @@ function attempt(overrides = {}) {
 function agentAttempt(overrides = {}) {
   const base = attempt()
   return {
-    ...base, mode: 'bounded_read_only', provider: { ...scripted, name: 'stub-scripted-loop' }, prompt_version: 'agent-v3', model_id: 'scripted-1',
+    ...base, mode: 'bounded_read_only', provider: { ...scripted, name: 'stub-scripted-loop' }, prompt_version: 'agent-v5', model_id: 'scripted-1',
     turns: 3, tool_calls: 2, forced_submit: false, forced_reason: null, snapshot_hash: undefined, provider_calls: undefined,
     findings: [{
       ...base.findings[0], suspicious_span_name: 'LocalTools.invoke',

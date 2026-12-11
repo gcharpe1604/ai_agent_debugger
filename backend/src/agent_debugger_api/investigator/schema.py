@@ -136,6 +136,15 @@ SUBMIT_DESCRIPTION = (
     "attribute key), else null; event_index is the event's index when field is 'event', else null; quote is an "
     "exact substring (200 characters at most) of the text a tool returned for that field, or null for a field "
     "with no text (status_code, attempt, retry_of_span_id). "
+    "Relations: a recorded link between two spans, not an explanation. Claim one only when both span IDs and the "
+    "link itself appear in a tool result; otherwise leave relations empty. "
+    "parent_of: from_span_id is the parent and to_span_id the child, so the child's parent_span_id equals "
+    "from_span_id (siblings are not parent_of each other, nor is a grandparent). "
+    "retry_of: from_span_id is the later attempt and to_span_id the earlier one, so the later attempt's "
+    "retry_of_span_id equals to_span_id. "
+    "link: an explicit span link; no tool returns these, so do not use it. "
+    "A suspected_origin is rejected unless its relations connect the suspected span to the failing span, "
+    "directly or step by step (two siblings connect through their parent with two parent_of relations). "
     "Explanations are 600 characters at most, limitations 300. Send [] for a list with nothing in it."
 )
 # Checked by pydantic after the call, not by the tool schema: strict tool

@@ -165,7 +165,7 @@ class PostAndPollTests(RouteCase):
         self.assertEqual((body["status"], body["outcome"], body["has_failure_findings"]), ("completed", "findings", True))
         self.assertEqual((body["project"], body["trace_id"], body["mode"]), ("default", TRACE_1, "bounded_read_only"))
         self.assertEqual(body["provider"], {"kind": "scripted", "name": "stub-scripted-loop", "model_id": "scripted-1", "region": None})
-        self.assertEqual((body["model_id"], body["prompt_version"]), ("scripted-1", "agent-v3"))
+        self.assertEqual((body["model_id"], body["prompt_version"]), ("scripted-1", "agent-v5"))
         self.assertEqual((body["turns"], body["tool_calls"], body["forced_submit"], body["forced_reason"]), (3, 2, False, None))
         self.assertEqual((body["failure_code"], body["candidate_count"], body["rejected"]), (None, 1, []))
         (kept,) = body["findings"]
@@ -207,13 +207,14 @@ class PostAndPollTests(RouteCase):
         self.assertEqual(self.client.get(BASE + "/latest").json(), second)
 
     def test_a_rejected_candidate_is_a_code_not_a_finding(self):
-        unseen = finding(suspicious_span_id=sid(PLAN), evidence=[evidence(PLAN)])
+        no_failure = finding(suspicious_span_id=sid(PLAN), evidence=[evidence(PLAN)])  # the overview shows it; status OK
         fabricated = finding(suspicious_span_id=sid(99), evidence=[evidence(99)])
-        # Only the reserve span is read: a search for "quantity" would return the plan span too.
-        self.provider = ScriptedToolLoopProvider([turn(fetch("g", RESERVE)), submit(output_dict(grounded(), unseen, fabricated))])
+        self.provider = ScriptedToolLoopProvider([turn(fetch("g", RESERVE)), submit(output_dict(grounded(), no_failure, fabricated))])
         body = self.investigate()
         self.assertEqual((body["outcome"], body["candidate_count"], len(body["findings"])), ("findings", 3, 1))
-        self.assertEqual(body["rejected"], [{"candidate_index": 1, "code": "unseen_span"}, {"candidate_index": 2, "code": "unknown_span"}])
+        self.assertEqual(
+            body["rejected"], [{"candidate_index": 1, "code": "no_failure_evidence"}, {"candidate_index": 2, "code": "unknown_span"}]
+        )
 
     def test_an_adjustment_is_reported_beside_the_kept_finding(self):
         capped = finding(category="telemetry_incomplete", claim_type="completeness", suspicious_span_id=None, priority="MEDIUM")
@@ -323,7 +324,7 @@ class NotFoundTests(RouteCase):
         # The in-memory store is shared, so the route itself must refuse another project's attempt.
         other = AnalysisAttempt(
             attempt_id=uuid4(), project_id=PROJECT_B, trace_id=TRACE_1, mode="bounded_read_only",
-            provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v3", created_at=1,
+            provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v5", created_at=1,
         )
         self.attempts.create(other)
         missing = self.client.get(f"{ATTEMPTS}/{uuid4()}")
@@ -433,7 +434,7 @@ class RefusalTests(RouteCase):
 def _attempt(project_id, created_at):
     return AnalysisAttempt(
         attempt_id=uuid4(), project_id=project_id, trace_id=TRACE_1, mode="bounded_read_only",
-        provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v3", created_at=created_at,
+        provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v5", created_at=created_at,
     )
 
 

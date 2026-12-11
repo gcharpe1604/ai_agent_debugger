@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .loop import LOOP_TOOLS
-from .prompts import INSTRUCTIONS_V3
+from .prompts import INSTRUCTIONS_V5
 from .provider import Message, ProviderError, Text, ToolChoice, ToolLoopProvider
 from .schema import SUBMIT_FINDINGS
 
@@ -50,7 +50,7 @@ def warm_up(provider: ToolLoopProvider, clock: Callable[[], float] = time.monoto
     stop_reason = error_kind = None
     try:
         response = provider.step(
-            INSTRUCTIONS_V3,
+            INSTRUCTIONS_V5,
             [Message("user", (Text(WARM_UP_TEXT),))],
             LOOP_TOOLS,
             ToolChoice(SUBMIT_FINDINGS),

@@ -10,7 +10,7 @@ import unittest
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
 from agent_debugger_api.investigator import grounding
 from agent_debugger_api.investigator.grounding import PAYLOAD_LIMITATION, GroundingReportEntry
-from agent_debugger_api.investigator.schema import CandidateFinding, EvidenceRef
+from agent_debugger_api.investigator.schema import CandidateFinding, EvidenceRef, InvestigatorOutput
 from agent_debugger_api.investigator.snapshot import PayloadView, SnapshotLimits, build_snapshot
 from agent_debugger_api.trace_writer.content_hash import content_hash
 from tests.contracts.factories import PROJECT_A, TRACE_1, TRACE_2
@@ -104,6 +104,12 @@ def reject_plain(snapshot, **overrides):
     return grounding.reject_code(snapshot, plain(**overrides))
 
 
+def dropped_plain(snapshot, **overrides):
+    """The relations R7 removes from a plain candidate, as (kind, from, to)."""
+    _, dropped = grounding.drop_relations(grounding.as_evidence(snapshot), plain(**overrides))
+    return [(r.kind, r.from_span_id, r.to_span_id) for r in dropped]
+
+
 def other_trace_snapshot():
     """A real snapshot of a different trace: span 40 exists there and not in `tool_snapshot()`."""
     store = InMemoryTraceStore(content_hash)
@@ -147,9 +153,9 @@ class RejectRuleTests(unittest.TestCase):
         with self.subTest("fabricated suspicious_span_id"):
             self.assertEqual(reject(snapshot, suspicious_span_id=sid(99)), "unknown_span")
         with self.subTest("fabricated relation endpoint, from"):
-            self.assertEqual(reject(snapshot, relations=[relation("parent_of", 99, RESERVE)]), "unknown_span")
+            self.assertEqual(dropped_plain(snapshot, relations=[relation("parent_of", 99, RESERVE)]), [("parent_of", sid(99), sid(RESERVE))])
         with self.subTest("fabricated relation endpoint, to"):
-            self.assertEqual(reject(snapshot, relations=[relation("parent_of", AGENT, 99)]), "unknown_span")
+            self.assertEqual(dropped_plain(snapshot, relations=[relation("parent_of", AGENT, 99)]), [("parent_of", sid(AGENT), sid(99))])
         with self.subTest("a real span ID from another trace"):
             other = other_trace_snapshot()
             self.assertEqual(len(other.versions(sid(40))), 1)
@@ -294,25 +300,25 @@ class RejectRuleTests(unittest.TestCase):
     def test_25_r7_a_relation_must_exist_in_the_snapshot(self):
         tool = tool_snapshot()
         with self.subTest("retry_of between unrelated spans"):
-            self.assertEqual(reject_plain(tool, relations=[relation("retry_of", RESERVE, ORDER)]), "unknown_relationship")
+            self.assertEqual(len(dropped_plain(tool, relations=[relation("retry_of", RESERVE, ORDER)])), 1)
         with self.subTest("parent_of, parent to child"):
-            self.assertIsNone(reject_plain(tool, relations=[relation("parent_of", AGENT, RESERVE)]))
+            self.assertEqual(dropped_plain(tool, relations=[relation("parent_of", AGENT, RESERVE)]), [])
         with self.subTest("parent_of, child to parent"):
-            self.assertEqual(reject_plain(tool, relations=[relation("parent_of", RESERVE, AGENT)]), "unknown_relationship")
+            self.assertEqual(len(dropped_plain(tool, relations=[relation("parent_of", RESERVE, AGENT)])), 1)
         with self.subTest("parent_of, grandparent to grandchild"):
-            self.assertEqual(reject_plain(tool, relations=[relation("parent_of", ROOT, RESERVE)]), "unknown_relationship")
+            self.assertEqual(len(dropped_plain(tool, relations=[relation("parent_of", ROOT, RESERVE)])), 1)
 
         retries = snapshot_of(*retry_trace("ERROR", "ERROR", "OK"))
         evidence_on_retry = [evidence(PAY_1)]
         with self.subTest("retry_of, attempt 2 to attempt 1"):
             relations = [relation("retry_of", PAY_2, PAY_1)]
-            self.assertIsNone(reject_plain(retries, evidence=evidence_on_retry, relations=relations))
+            self.assertEqual(dropped_plain(retries, evidence=evidence_on_retry, relations=relations), [])
         with self.subTest("retry_of, reversed"):
             relations = [relation("retry_of", PAY_1, PAY_2)]
-            self.assertEqual(reject_plain(retries, evidence=evidence_on_retry, relations=relations), "unknown_relationship")
+            self.assertEqual(len(dropped_plain(retries, evidence=evidence_on_retry, relations=relations)), 1)
         with self.subTest("retry_of, attempt 3 to attempt 1 (not the direct predecessor)"):
             relations = [relation("retry_of", PAY_3, PAY_1)]
-            self.assertEqual(reject_plain(retries, evidence=evidence_on_retry, relations=relations), "unknown_relationship")
+            self.assertEqual(len(dropped_plain(retries, evidence=evidence_on_retry, relations=relations)), 1)
 
         linked = snapshot_of(
             span(1, operation_type="run"),
@@ -320,13 +326,35 @@ class RejectRuleTests(unittest.TestCase):
             span(3, 1, start=2, links=[{"trace_id": TRACE_1, "span_id": sid(2), "relation": "depends_on"}]),
         )
         with self.subTest("link, from the span that has it"):
-            self.assertIsNone(reject_plain(linked, evidence=[evidence(1)], relations=[relation("link", 3, 2)]))
+            self.assertEqual(dropped_plain(linked, evidence=[evidence(1)], relations=[relation("link", 3, 2)]), [])
         with self.subTest("link, reversed"):
-            result = reject_plain(linked, evidence=[evidence(1)], relations=[relation("link", 2, 3)])
-            self.assertEqual(result, "unknown_relationship")
+            result = dropped_plain(linked, evidence=[evidence(1)], relations=[relation("link", 2, 3)])
+            self.assertEqual(len(result), 1)
         with self.subTest("link to a span it does not point at"):
-            result = reject_plain(linked, evidence=[evidence(1)], relations=[relation("link", 3, 1)])
-            self.assertEqual(result, "unknown_relationship")
+            result = dropped_plain(linked, evidence=[evidence(1)], relations=[relation("link", 3, 1)])
+            self.assertEqual(len(result), 1)
+
+    def test_r7_an_unsupported_relation_is_dropped_and_the_failure_is_kept(self):
+        good, bad = relation("parent_of", AGENT, RESERVE), relation("parent_of", PLAN, RESERVE)
+        result = grounding.ground(tool_snapshot(), output(finding(relations=[good, bad, relation("link", 99, RESERVE)])))
+        (kept,) = result.findings
+        self.assertEqual((kept.claim_type, kept.priority), ("observed_failure", "HIGH"))
+        self.assertEqual([r.model_dump() for r in kept.relations], [good])
+        self.assertEqual([(e.code, e.kept) for e in result.report], [("relation_dropped", True)])  # once, however many
+
+    def test_r7_a_suspicion_left_without_a_supported_relation_is_still_rejected(self):
+        bad = origin_candidate(relations=[relation("parent_of", PLAN, RESERVE)])  # siblings
+        result = grounding.ground(tool_snapshot(), InvestigatorOutput(schema_version=1, verdict="findings", findings=(bad,)))
+        self.assertEqual(result.findings, ())
+        self.assertEqual([(e.code, e.kept) for e in result.report], [("unsupported_suspicion", False)])
+
+    def test_r7_a_suspicion_keeps_its_supported_relations(self):
+        both = origin_candidate(
+            relations=[relation("parent_of", AGENT, PLAN), relation("parent_of", AGENT, RESERVE), relation("parent_of", PLAN, RESERVE)]
+        )
+        result = grounding.ground(tool_snapshot(), InvestigatorOutput(schema_version=1, verdict="findings", findings=(both,)))
+        self.assertEqual(len(result.findings[0].relations), 2)
+        self.assertEqual(result.report[0].code, "relation_dropped")
 
     def test_26_r8_the_suspect_needs_evidence_on_itself(self):
         snapshot = tool_snapshot()
@@ -711,12 +739,12 @@ class ReportCodeTests(unittest.TestCase):
         self.assertEqual(len(set(grounding.REPORT_CODES)), len(grounding.REPORT_CODES))
         self.assertEqual(
             adjustments,
-            ("clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "duplicate", "clamped_claim_priority"),
+            ("relation_dropped", "clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "duplicate", "clamped_claim_priority"),
         )
 
     def test_only_an_adjustment_other_than_duplicate_keeps_the_candidate(self):
         kept = {code for code in grounding.REPORT_CODES if grounding.keeps_candidate(code)}
-        self.assertEqual(kept, {"clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "clamped_claim_priority"})
+        self.assertEqual(kept, {"relation_dropped", "clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "clamped_claim_priority"})
         self.assertFalse(grounding.keeps_candidate("not_a_code"))
 
     def test_a_report_is_in_candidate_order_and_within_a_candidate_in_code_order(self):

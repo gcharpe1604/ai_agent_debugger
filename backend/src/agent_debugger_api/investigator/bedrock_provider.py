@@ -171,7 +171,7 @@ class BedrockProvider:
                     "structure": {
                         "jsonSchema": {
                             # Sorted keys: identical schemas reuse Bedrock's cached grammar.
-                            "schema": json.dumps(schema, sort_keys=True, separators=(",", ":")),
+                            "schema": json.dumps(schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
                             "name": SCHEMA_NAME,
                         }
                     },

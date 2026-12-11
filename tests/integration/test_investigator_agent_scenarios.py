@@ -208,9 +208,9 @@ class E1Tool03Tests(unittest.TestCase):
         self.assertEqual(summary(attempt), [(self.reserve, "observed_failure", "HIGH")])
         self.assertEqual(attempt.grounding_report, (entry("quote_mismatch", kept=False, index=1),))
 
-    def test_e1_a_span_no_tool_returned_is_unseen_span_and_the_attempt_is_insufficient_evidence(self):
-        # Only the ERROR spans were listed. The plan span is in the trace and in the overview's
-        # skeleton, but no tool returned it.
+    def test_e1_a_payload_of_a_span_only_the_overview_showed_is_quote_mismatch(self):
+        # Only the ERROR spans were listed. The plan span is in the overview's skeleton, so it is
+        # seen, but no tool returned its output.
         claim = {
             "category": "other",
             "claim_type": "inconsistency",
@@ -226,7 +226,7 @@ class E1Tool03Tests(unittest.TestCase):
             submit(claim),
         )
         self.assertEqual((attempt.outcome, attempt.findings, attempt.has_failure_findings), ("insufficient_evidence", (), False))
-        self.assertEqual(attempt.grounding_report, (entry("unseen_span", kept=False),))
+        self.assertEqual(attempt.grounding_report, (entry("quote_mismatch", kept=False),))
 
 
 class E2Tool07Tests(unittest.TestCase):
@@ -390,7 +390,8 @@ class E3Rag04Tests(unittest.TestCase):
         self.assertEqual((attempt.outcome, attempt.findings), ("insufficient_evidence", ()))
         self.assertEqual(attempt.grounding_report, (entry("quote_mismatch", kept=False),))
 
-    def test_e3_an_answer_span_no_tool_returned_is_unseen_span(self):
+    def test_e3_an_answer_span_only_the_overview_showed_cannot_be_quoted(self):
+        # The overview's skeleton shows the answer span (seen), but no tool returned its output.
         attempt = investigate(
             self.scenario,
             turn(list_spans("retrieval", operation_type="retrieval")),
@@ -398,7 +399,7 @@ class E3Rag04Tests(unittest.TestCase):
             step(lambda r: submit(self.inconsistency(r["retrieved"]["span_id"], self.answer))),
         )
         self.assertEqual((attempt.outcome, attempt.findings), ("insufficient_evidence", ()))
-        self.assertEqual(attempt.grounding_report, (entry("unseen_span", kept=False),))
+        self.assertEqual(attempt.grounding_report, (entry("quote_mismatch", kept=False),))
 
 
 class E4Rag04MetadataOnlyTests(unittest.TestCase):

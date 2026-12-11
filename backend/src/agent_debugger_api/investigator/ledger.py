@@ -28,6 +28,13 @@ ranges are contiguous: the raw slices are joined first and normalized after,
 so a "\\r\\n" cut in two by a page boundary is still one line ending. A gap
 between two slices is text nobody read, so nothing is joined across it.
 
+The triage overview is text the model read too. Before the loop starts the
+engine records it as call 0, tool "overview" (`record_overview`): every span ID
+the overview shows counts as seen (for its identity and status fields), and
+each flagged row's status_description is a `LedgerText` as rendered there. The
+overview carries no payload text, so payload fields are still only in the
+ledger once `get_span` or `search_trace` returned them.
+
 Pure and in memory. Nothing here reads the trace.
 """
 
@@ -36,10 +43,13 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 NORMALIZATION = "NFC+LF"
 PAYLOAD_FIELDS = ("input_payload", "output_payload", "error_payload")
+OVERVIEW_CALL_NO = 0  # tool calls are numbered from 1
+OVERVIEW_TOOL = "overview"
 
 
 def normalize(text: str) -> str:
@@ -99,6 +109,35 @@ class Ledger:
     def seen_span_ids(self) -> tuple[str, ...]:
         """In the order the spans were first returned."""
         return tuple(self._seen)
+
+    def record_overview(self, span_ids: Iterable[str], descriptions: Iterable[tuple[str, str | None, str]]) -> None:
+        """Record the triage overview as call 0. `descriptions` are (span_id, content_hash, text) as rendered."""
+        shown = [span_id for span_id in dict.fromkeys(span_ids)]
+        rows = [(span_id, content_hash, text) for span_id, content_hash, text in descriptions if text]
+        texts = [
+            LedgerText(
+                call_no=OVERVIEW_CALL_NO,
+                span_id=span_id,
+                content_hash=content_hash,
+                field="status_description",
+                key=None,
+                event_index=None,
+                offset_start=0,
+                offset_end=len(text),
+                text=normalize(text),
+                sha256=sha256_of(text),
+                raw=text,
+            )
+            for span_id, content_hash, text in rows
+        ]
+        self._add(
+            OVERVIEW_CALL_NO,
+            OVERVIEW_TOOL,
+            {},
+            [*shown, *(span_id for span_id, _, _ in rows)],
+            texts,
+            {"span_ids": shown, "status_descriptions": [list(row) for row in rows]},
+        )
 
     def record(self, call_no: int, tool: str, args: dict, result: dict) -> None:
         """Store what one tool result showed the model. `result` is the content dict as returned."""
@@ -176,6 +215,9 @@ class Ledger:
                             offset=payload.get("offset") or 0,
                         )
 
+        self._add(call_no, tool, args, span_ids, texts, result)
+
+    def _add(self, call_no: int, tool: str, args: dict, span_ids: list[str], texts: list[LedgerText], result: dict) -> None:
         for span_id in span_ids:
             self._seen.setdefault(span_id, call_no)
         for text in texts:
