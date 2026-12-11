@@ -200,9 +200,16 @@
 .recorded-event { border: 1px solid var(--color-border); border-radius: var(--radius-control); padding: var(--space-2); margin-bottom: var(--space-3); }
 .error-detail { margin: var(--space-2) 0 var(--space-4); white-space: pre-wrap; overflow-wrap: anywhere; }
 .trace-workbench[data-mode="single"] .trace-explorer { visibility: hidden; }
-.trace-workbench[data-mode="single"] .span-inspector { position: absolute; inset: 0; width: 100%; border-left: 0; }
-/* Split: tree, divider, inspector. The tree keeps at least 420 px. */
-.trace-workbench[data-mode="split"] { grid-template-columns: minmax(420px,1fr) 1px var(--inspector-width); }
+/* One pane at a time: the inspector or the investigation panel covers the tree. */
+.trace-workbench[data-mode="single"] :is(.span-inspector, .investigation-panel) { position: absolute; inset: 0; width: 100%; border-left: 0; }
+/* Split: tree, then a divider and a pane for the inspector, the investigation panel or both. */
+.trace-workbench[data-mode="split"] { grid-template-columns: minmax(420px,1fr) var(--side-panes); }
+.cited-quote { border-radius: 2px; background: var(--color-warning-surface); color: var(--color-text); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* A span an investigation finding is about: a flag in the priority's colour. */
+.finding-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: var(--radius-control); background: var(--color-subtle); color: var(--color-text-secondary); }
+.finding-badge .icon { width: 12px; height: 12px; }
+:is(.finding-badge, .priority-badge)[data-priority="HIGH"] { background: var(--color-danger-surface); color: var(--color-danger); }
+:is(.finding-badge, .priority-badge)[data-priority="MEDIUM"] { background: var(--color-warning-surface); color: var(--color-warning); }
 .trace-workbench[data-mode="split"] .span-inspector { border-left: 0; }
 @container (max-width: 390px) {
   .trace-toolbar { flex-wrap: wrap; height: auto; padding: var(--space-2); }

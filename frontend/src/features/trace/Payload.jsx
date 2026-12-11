@@ -1,17 +1,20 @@
 import { useState } from 'react'
 import Icon from '../../components/Icon.jsx'
 import { captureLabels, hasCapturedValue } from './capture.js'
+import Marked from './Marked.jsx'
 import ReadableView from './ReadableView.jsx'
 
 // Raw JSON, always wrapped so long values never scroll sideways.
-export function JsonValue({ value }) {
-  return <pre className="captured-json wrap"><code>{JSON.stringify(value, null, 2) ?? 'Unavailable'}</code></pre>
+export function JsonValue({ value, quote }) {
+  const text = JSON.stringify(value, null, 2) ?? 'Unavailable'
+  return <pre className="captured-json wrap"><code>{quote ? <Marked text={text} quote={quote}/> : text}</code></pre>
 }
 
 // One captured payload (Input, Output, Arguments, Result) with its own
 // Formatted/Raw toggle and copy button. `format` is 'Readable' (Formatted) or
-// 'JSON' (Raw); pass `onFormat` to keep the choice outside this panel.
-export default function Payload({ label, slot = label.toLowerCase(), value, capture, format = 'Readable', onFormat }) {
+// 'JSON' (Raw); pass `onFormat` to keep the choice outside this panel. The Raw
+// view highlights `quote`, the text an investigation finding cites.
+export default function Payload({ label, slot = label.toLowerCase(), value, capture, format = 'Readable', onFormat, quote }) {
   const [notice, setNotice] = useState('')
   const [local, setLocal] = useState(format)
   const current = onFormat ? format : local
@@ -32,7 +35,7 @@ export default function Payload({ label, slot = label.toLowerCase(), value, capt
       </div>}
     </div>
     {capture?.reason && <p className="capture-reason">{capture.reason}</p>}
-    {canRead ? current === 'JSON' ? <JsonValue value={value}/> : <ReadableView value={value}/> : !capture?.reason && <p className="payload-unavailable">Reason not recorded.</p>}
+    {canRead ? current === 'JSON' ? <JsonValue value={value} quote={quote}/> : <ReadableView value={value}/> : !capture?.reason && <p className="payload-unavailable">Reason not recorded.</p>}
     <span className="sr-only" aria-live="polite">{notice}</span>
   </section>
 }

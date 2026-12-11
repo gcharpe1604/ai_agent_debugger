@@ -25,7 +25,7 @@ it('opens actual trace IDs through Run Explorer and preserves raw status and met
   expect(screen.queryByText(/completeness unknown/)).toBeNull()
   expect(document.querySelector('[data-stat="spans"]').textContent).toBe('1 span')
   expect(screen.queryByText('Sample data')).toBeNull()
-  expect(screen.queryByLabelText('Investigation details')).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Investigat/ })).toBeNull()
   expect(window.location.hash).toContain(traceId)
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.stringContaining(traceId + '/spans/' + span.span_id), expect.objectContaining({ cache: 'no-store' })))
 })

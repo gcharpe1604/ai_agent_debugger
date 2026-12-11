@@ -1,9 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import AppShell from '../components/AppShell.jsx'
 import Icon from '../components/Icon.jsx'
 import StatusLabel from '../components/StatusLabel.jsx'
 import { runsHref, evidenceHref } from '../app/routes.jsx'
 import InvestigationControl from '../features/evidence/InvestigationControl.jsx'
+import InvestigationPanel from '../features/evidence/InvestigationPanel.jsx'
+import { useInvestigation } from '../features/evidence/useInvestigation.js'
+import { spanPriorities } from '../features/evidence/investigationModel.js'
+import { operationLabel } from '../features/trace/treeModel.js'
 import { useTraceRead } from '../features/trace/useTraceRead.js'
 import { returnQuery } from '../features/trace/traceState.js'
 import TraceFacts from '../features/trace/TraceFacts.jsx'
@@ -24,6 +28,15 @@ export default function RunDetailPage({ repository, investigationRepository, rou
   const { data, busy, error, retry } = useTraceRead(repository, project.id, route.runId, limit)
   const stats = useMemo(() => data ? traceStats(data.spans) : null, [data])
   const [copyNotice, setCopyNotice] = useState('')
+  const investigation = useInvestigation(investigationRepository, project.id, route.runId, { enabled: investigable })
+  // `revision` counts the openings: the trace shows the panel in front of an inspector opened before it.
+  const [panel, setPanel] = useState(() => ({ open: investigable && !!cache.get(scope)?.investigation, revision: 0 }))
+  const openPanel = () => setPanel(previous => ({ open: true, revision: previous.revision + 1 }))
+  const panelButton = useRef(null)
+  const closePanel = () => { setPanel(previous => ({ ...previous, open: false })); panelButton.current?.focus({ preventScroll: true }) }
+  const labels = useMemo(() => new Map(data?.spans.map(span => [span.id, operationLabel(span)])), [data])
+  const findings = investigation.attempt?.findings
+  const badges = useMemo(() => spanPriorities(findings), [findings])
   const back = runsHref(project.id, returnQuery(route.search))
   async function copy() { try { await navigator.clipboard.writeText(data.run.traceId); setCopyNotice('Trace ID copied') } catch { setCopyNotice(`Copy unavailable. Trace ID: ${data.run.traceId}`) } }
   const traceId = data?.run.traceId
@@ -45,13 +58,16 @@ export default function RunDetailPage({ repository, investigationRepository, rou
             {investigable && <div className="trace-run-actions">
               {!live && copyId}
               {new URLSearchParams(route.search).has('evidenceAttempt') && <a className="button small" href={evidenceHref(project.id, route.runId, route.search)} aria-label="Back to evidence">Back to evidence</a>}
-              <InvestigationControl repository={investigationRepository} projectId={project.id} runId={route.runId} search={route.search}/>
+              <InvestigationControl investigation={investigation} panelOpen={panel.open} openPanel={openPanel} buttonRef={panelButton}/>
             </div>}
           </div>
           {stats && <TraceFacts run={data.run} stats={stats} spansNote={live ? `${data.spans.length.toLocaleString('en')} ${data.spans.length === 1 ? 'span' : 'spans'} received · completeness unknown` : `Capture ${data.run.completeness}${data.run.investigation ? ` · Investigation ${data.run.investigation}` : ''}`}/>}
         </header>
         {data.quality && <div className="trace-quality"><Icon name="error"/>{data.quality}</div>}
-        <TraceWorkspace data={data} route={route} repository={repository} cache={cache} busy={busy} error={error} retryRead={retry} loadMore={setLimit} receivedOnly={live}/>
+        <TraceWorkspace data={data} route={route} repository={repository} cache={cache} busy={busy} error={error} retryRead={retry} loadMore={setLimit} receivedOnly={live} investigation={investigable ? {
+          ...panel, close: closePanel, badges,
+          render: pane => <InvestigationPanel {...pane} investigation={investigation} repository={investigationRepository} projectId={project.id} runId={route.runId} search={route.search} labels={labels} close={closePanel} focusKey={panel.revision}/>,
+        } : undefined}/>
       </>
         : <section className="boundary" aria-busy={busy}>{busy ? <p role="status">Loading captured trace structure…</p> : <><h2>Trace unavailable</h2><p role="alert">{error}</p><button className="button" onClick={retry}>Retry trace read</button></>}</section>}
       <span className="sr-only" aria-live="polite">{copyNotice}</span>
