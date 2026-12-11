@@ -66,7 +66,7 @@ def tool_use(name, call_id="toolu_1", **arguments):
 
 
 class FakeAnthropic:
-    """Looks up the order named in the question, then reads the tool result back."""
+    """Looks up the order in the question, refunds it if asked to, and reports the status."""
 
     def __init__(self):
         self.messages = self
@@ -74,12 +74,18 @@ class FakeAnthropic:
 
     def create(self, **request):
         self.requests.append(request)
-        last = request["messages"][-1]["content"]
-        if isinstance(last, str):
-            order_id = re.search(r"\d+", last).group()
+        messages = request["messages"]
+        question = [item["content"] for item in messages if isinstance(item["content"], str)][-1]
+        last = messages[-1]["content"]
+        if last == question:
+            order_id = re.search(r"\d+", question).group()
             return message("tool_use", tool_use("get_order", order_id=order_id))
-        order = json.loads(last[0]["content"])
-        return message(
-            "end_turn",
-            text(f"Order {order['order_id']} is {order['status']}, arriving {order['eta']}."),
+        result = json.loads(last[0]["content"])
+        order_id = result["order_id"]
+        if "refund" in question and result["status"] == "delivered":
+            call = tool_use("issue_refund", "toolu_2", order_id=order_id, amount=result["amount"])
+            return message("tool_use", call)
+        subject = (
+            f"Your refund for order {order_id}" if "refund" in question else f"Order {order_id}"
         )
+        return message("end_turn", text(f"{subject} is {result['status']}."))

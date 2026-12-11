@@ -1,6 +1,6 @@
-# Acme Store support chat
+# Acme Store refund bot
 
-A small customer-support chat with a live model. Every message you send becomes one trace in Agent Debugger, and one of the two demo orders has a planted bug to find there.
+A small customer-support chat with a live model that issues refunds. Every message you send becomes one trace in Agent Debugger, and one of the two demo orders has a planted bug to find there.
 
 ## Set up
 
@@ -28,10 +28,10 @@ uv run --directory examples/support_chat python -m support_chat
 
 ## The demo
 
-1. **Where is my order #1042?** The answer is right: shipped 9 Dec with BlueDart, arriving 13 Dec.
-2. **Where is my order #1077?** The answer is wrong. It also says shipped, arriving 13 Dec, but order 1077 is still processing. The order service timed out, and `get_order` quietly returned another order's shipping details ([`orders.py`](src/support_chat/orders.py)).
+1. **I'd like a refund for order #1042.** The refund goes through: ₹1,299, approved.
+2. **I'd like a refund for order #1077.** The bot says the ₹2,499 refund is approved. It isn't: the refund service timed out, and `issue_refund` answered "approved" anyway ([`refunds.py`](src/support_chat/refunds.py)).
 
-Nothing in the chat shows that anything failed. Click **View trace** under the second answer: the run completed, but its `get_order` span is marked as an error, with the timeout as its error payload and the wrong details as its output. Click **Investigate** to have the debugger find it.
+Nothing in the chat shows that anything failed. Click **View trace** under the second answer: the run completed, but its `issue_refund` span is marked as an error, with the timeout as its error payload and "approved" as its output. Click **Investigate** to have the debugger find it.
 
 ## Tests
 

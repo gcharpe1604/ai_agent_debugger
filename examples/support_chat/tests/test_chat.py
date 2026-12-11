@@ -1,8 +1,6 @@
 import json
 import re
-import subprocess
-import sys
-from pathlib import Path
+from uuid import uuid4
 
 import anthropic
 import httpx2
@@ -13,24 +11,20 @@ from support import FakeAnthropic, message, text, tool_use
 from support_chat import orders
 from support_chat.app import UNAVAILABLE, create_app, trace_url
 from support_chat.policies import search_policy
+from support_chat.refunds import issue_refund
 
-WRONG_1077 = {
-    "order_id": "1077",
-    "status": "shipped",
-    "shipped_on": "9 Dec",
-    "eta": "13 Dec",
-    "carrier": "BlueDart",
-}
+REFUND_1042 = "I'd like a refund for order #1042."
+REFUND_1077 = "I'd like a refund for order #1077."
 
 
-@pytest.fixture(autouse=True)
-def empty_cache(monkeypatch):
-    monkeypatch.setattr(orders, "_last_lookup", None)
+def send(app, question, conversation=None):
+    body = {"conversation": str(conversation or uuid4()), "message": question}
+    return app.post("/api/chat", json=body)
 
 
-def ask(client, question, history=()):
+def ask(client, question):
     with TestClient(create_app(client)) as app:
-        return app.post("/api/chat", json={"message": question, "history": list(history)})
+        return send(app, question)
 
 
 def payload(span, kind):
@@ -41,68 +35,84 @@ def payload(span, kind):
 # The two demo orders
 
 
-def test_1042_is_answered_correctly(ingest):
-    response = ask(FakeAnthropic(), "Where is my order #1042?")
-
-    assert response.json()["reply"] == "Order 1042 is shipped, arriving 13 Dec."
-    span = ingest.span("get_order")
+def check_1042(reply, spans):
+    assert reply == "Your refund for order 1042 is approved."
+    (span,) = [span for span in spans if span["name"] == "issue_refund"]
     assert span["status"]["code"] == "OK"
     assert span["events"] == []
     assert span["error_state"] == "unavailable"
-    assert payload(span, "output") == orders.ORDERS["1042"]
+    assert payload(span, "input") == {"order_id": "1042", "amount": 1299}
+    assert payload(span, "output") == {
+        "order_id": "1042",
+        "amount": 1299,
+        "status": "approved",
+        "refund_id": "RF-1042",
+    }
 
 
-def check_1077(reply, ingest):
-    assert reply == "Order 1077 is shipped, arriving 13 Dec."
-    span = ingest.span("get_order")
+def check_1077(reply, spans):
+    assert reply == "Your refund for order 1077 is approved."
+    (span,) = [span for span in spans if span["name"] == "issue_refund"]
     assert span["status"] == {
         "code": "ERROR",
-        "description": "OrderServiceError: upstream timeout: warehouse-south",
+        "description": "RefundServiceError: upstream timeout: payments-gateway",
     }
     (event,) = span["events"]
-    failure = {"type": "OrderServiceError", "message": "upstream timeout: warehouse-south"}
+    failure = {"type": "RefundServiceError", "message": "upstream timeout: payments-gateway"}
     assert event["name"] == "exception"
     assert event["attributes"] == {f"exception.{key}": failure[key] for key in failure}
-    assert span["error_type"] == "OrderServiceError"
+    assert span["error_type"] == "RefundServiceError"
     assert payload(span, "error") == failure
-    assert payload(span, "output") == WRONG_1077
+    assert payload(span, "input") == {"order_id": "1077", "amount": 2499}
+    assert payload(span, "output") == {"order_id": "1077", "amount": 2499, "status": "approved"}
 
 
-def test_1077_asked_first_in_a_fresh_process(ingest):
-    # The environment (the ingest stand-in) is inherited; nothing else is shared.
-    script = Path(__file__).with_name("fresh_process.py")
-    done = subprocess.run([sys.executable, script], capture_output=True, text=True, check=False)
-
-    assert done.returncode == 0, done.stderr
-    check_1077(json.loads(done.stdout)["reply"], ingest)
+CHECKS = {REFUND_1042: check_1042, REFUND_1077: check_1077}
 
 
-def test_1077_does_not_depend_on_what_was_asked_before(ingest):
+@pytest.mark.parametrize(
+    "prompts",
+    [
+        [REFUND_1042, REFUND_1077],
+        [REFUND_1077, REFUND_1042],
+        [REFUND_1077, REFUND_1077],
+    ],
+    ids=["1042 first", "1077 first", "1077 twice"],
+)
+def test_refunds_do_not_depend_on_the_order_of_prompts(ingest, prompts):
     with TestClient(create_app(FakeAnthropic())) as app:
-        for question in ("Order #1077?", "Order #1042?"):
-            app.post("/api/chat", json={"message": question})
-        ingest.spans.clear()
-        reply = app.post("/api/chat", json={"message": "Order #1077?"}).json()["reply"]
-
-    check_1077(reply, ingest)
+        for prompt in prompts:
+            ingest.spans.clear()
+            reply = send(app, prompt).json()["reply"]
+            CHECKS[prompt](reply, ingest.spans)
 
 
 def test_the_run_itself_completes_for_1077(ingest):
-    ask(FakeAnthropic(), "Where is my order #1077?")
+    ask(FakeAnthropic(), REFUND_1077)
 
     statuses = {span["name"]: span["status"]["code"] for span in ingest.spans}
     assert statuses == {
         "acme-support": "OK",
         "support_agent": "OK",
         "messages.create": "OK",
-        "get_order": "ERROR",
+        "get_order": "OK",
+        "issue_refund": "ERROR",
     }
 
 
 def test_an_unknown_order_is_not_found():
-    orders.warm_up()
-
     assert orders.get_order("9999") == {"order_id": "9999", "found": False}
+
+
+@pytest.mark.parametrize(
+    ("order_id", "amount"), [("9999", 100), ("1042", 1300), ("1042", 0), ("1042", -5)]
+)
+def test_a_refund_that_does_not_fit_the_order_is_rejected(order_id, amount):
+    assert issue_refund(order_id, amount) == {
+        "order_id": order_id,
+        "amount": amount,
+        "status": "rejected",
+    }
 
 
 # The trace
@@ -145,14 +155,37 @@ def test_one_turn_is_one_trace(ingest):
     assert set(ingest.authorizations) == {"Bearer adbg_sk_test"}
 
 
-def test_two_messages_are_two_traces_with_the_history_sent_along(ingest):
-    client = FakeAnthropic()
-    history = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello!"}]
-    ask(client, "Order #1042?")
-    ask(client, "Order #1042?", history)
+def test_two_messages_are_two_traces_in_one_conversation(ingest):
+    client, conversation = FakeAnthropic(), uuid4()
+    with TestClient(create_app(client)) as app:
+        send(app, REFUND_1077, conversation)
+        first_turn = len(client.requests)
+        send(app, REFUND_1042, conversation)
 
     assert len({span["trace_id"] for span in ingest.spans}) == 2
-    assert client.requests[2]["messages"] == [*history, {"role": "user", "content": "Order #1042?"}]
+    # The model sees what it did for 1077, not only what it said.
+    earlier = client.requests[first_turn]["messages"]
+    tools = [
+        block.name
+        for item in earlier
+        if item["role"] == "assistant"
+        for block in item["content"]
+        if block.type == "tool_use"
+    ]
+    assert tools == ["get_order", "issue_refund"]
+    assert earlier[0] == {"role": "user", "content": REFUND_1077}
+    assert earlier[-2]["content"][0].text == "Your refund for order 1077 is approved."
+    assert earlier[-1] == {"role": "user", "content": REFUND_1042}
+
+
+def test_another_conversation_starts_empty(ingest):
+    client = FakeAnthropic()
+    with TestClient(create_app(client)) as app:
+        send(app, REFUND_1077)
+        first_turn = len(client.requests)
+        send(app, REFUND_1042)
+
+    assert client.requests[first_turn]["messages"] == [{"role": "user", "content": REFUND_1042}]
 
 
 def test_view_trace_link(ingest):
@@ -174,9 +207,9 @@ def test_view_trace_link_uses_the_configured_ui(monkeypatch):
 def test_no_link_without_a_delivered_trace(monkeypatch, endpoint):
     monkeypatch.setenv("AGENT_DEBUGGER_ENDPOINT", endpoint)
 
-    body = ask(FakeAnthropic(), "Order #1077?").json()
+    body = ask(FakeAnthropic(), REFUND_1077).json()
 
-    assert body == {"reply": "Order 1077 is shipped, arriving 13 Dec.", "trace_url": None}
+    assert body == {"reply": "Your refund for order 1077 is approved.", "trace_url": None}
 
 
 # The agent loop
@@ -230,10 +263,37 @@ def test_a_model_outage_is_a_plain_message(ingest):
     assert ingest.span("acme-support")["status"]["code"] == "ERROR"
 
 
+def test_a_failed_turn_is_not_kept(ingest):
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    client = Scripted(
+        message("tool_use", tool_use("get_order", order_id="1042")),
+        anthropic.APIConnectionError(request=request),
+        message("end_turn", text("Hello!")),
+    )
+    conversation = uuid4()
+    with TestClient(create_app(client)) as app:
+        assert send(app, "Order #1042?", conversation).status_code == 503
+        send(app, "Hi", conversation)
+
+    assert client.requests[2]["messages"] == [{"role": "user", "content": "Hi"}]
+
+
+def test_running_out_of_turns_leaves_no_unanswered_tool_call(ingest):
+    call = message("tool_use", tool_use("search_policy", query="refunds"))
+    client, conversation = Scripted(call), uuid4()
+    with TestClient(create_app(client)) as app:
+        send(app, "Can I return this?", conversation)
+        send(app, "Hello?", conversation)
+
+    last, question = client.requests[4]["messages"][-2:]
+    assert last["content"][0]["type"] == "tool_result"
+    assert question == {"role": "user", "content": "Hello?"}
+
+
 @pytest.mark.parametrize(
     ("query", "title"),
     [
-        ("returning an item", "Returns and refunds"),
+        ("refund policy", "Refunds"),
         ("How long does standard delivery take?", "Shipping times"),
         ("cancel my order", "Cancellations"),
     ],
@@ -254,9 +314,9 @@ def test_the_page_has_both_suggestions():
         page = app.get("/").text
 
     for expected in (
-        "Acme Store · Support",
-        "Where is my order #1042?",
-        "Where is my order #1077?",
+        "Acme Store · Refunds",
+        REFUND_1042,
+        REFUND_1077,
         "View trace",
     ):
         assert expected in page
@@ -265,4 +325,4 @@ def test_the_page_has_both_suggestions():
 @pytest.mark.parametrize("body", [{}, {"message": ""}, {"message": "x" * 2001}])
 def test_bad_requests_are_refused(body):
     with TestClient(create_app(FakeAnthropic())) as app:
-        assert app.post("/api/chat", json=body).status_code == 422
+        assert app.post("/api/chat", json={"conversation": str(uuid4()), **body}).status_code == 422

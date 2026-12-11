@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "support-chat"
 version = "0.1.0"
-description = "Acme Store support chat: a live demo agent that sends real traces to Agent Debugger"
+description = "Acme Store refund bot: a live demo agent that sends real traces to Agent Debugger"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

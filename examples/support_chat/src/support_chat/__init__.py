@@ -1,1 +1,1 @@
-"""Acme Store support chat, a demo agent traced with Agent Debugger."""
+"""Acme Store refund bot, a demo agent traced with Agent Debugger."""

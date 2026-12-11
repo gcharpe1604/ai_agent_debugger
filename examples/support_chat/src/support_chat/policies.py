@@ -4,10 +4,9 @@ import re
 
 POLICIES = [
     {
-        "title": "Returns and refunds",
-        "text": "Items can be returned within 14 days of delivery, unused and in the original "
-        "packaging. Refunds reach the original payment method within 5 working days of the "
-        "return arriving.",
+        "title": "Refunds",
+        "text": "An order can be refunded in full within 14 days of delivery. Refunds reach the "
+        "original payment method within 5 working days.",
     },
     {
         "title": "Shipping times",
@@ -17,13 +16,13 @@ POLICIES = [
     {
         "title": "Cancellations",
         "text": "An order can be cancelled free of charge until it ships. After that, it can be "
-        "returned once it has been delivered.",
+        "refunded once it has been delivered.",
     },
 ]
 
 
 def _words(text):
-    # The first five letters, so that "returned" and "returns" match.
+    # The first five letters, so that "refunds" and "refunded" match.
     return {word[:5] for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 3}
 
 
