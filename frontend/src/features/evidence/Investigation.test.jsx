@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from '../../app/App.jsx'
 import { createApiAdapters } from '../../data/apiRepository.js'
@@ -226,10 +226,24 @@ describe('findings', () => {
     await user.click(inPanel().getByRole('button', { name: 'Reserve · attempt 1' }))
     expect(user.openSpan).toHaveBeenLastCalledWith(TOOL)
     const rows = within(inPanel().getByRole('list', { name: 'Evidence' }))
-    expect(rows.getAllByRole('listitem').map(row => row.textContent)).toEqual(['Status', 'Input"quantity":0', 'Status · tool.run'])
+    expect(rows.getAllByRole('listitem').map(row => row.textContent)).toEqual(['StatusNo text quoted', 'Input"quantity":0', 'Status · tool.runNo text quoted'])
     await user.click(rows.getByRole('button', { name: 'Input' }))
     expect(user.openSpan).toHaveBeenLastCalledWith(TOOL, { field: 'input_payload', key: undefined, quote: '"quantity":0' })
     expect(inPanel().getByRole('link', { name: 'Open evidence view' }).getAttribute('href')).toContain('evidenceFinding=F-01')
+  })
+  it('cuts a cited value at 120 characters, in full on "more"', async () => {
+    const cited = quote => ({ ...base, evidence: [{ ...base.evidence[1], quote }] })
+    const value = () => panel().querySelector('.finding-quote .mono').textContent
+    const user = await shown(agentAttempt({ findings: [cited('x'.repeat(300))] }))
+    expect(value()).toBe('x'.repeat(120) + '…')
+    await user.click(inPanel().getByRole('button', { name: 'more' }))
+    expect(value()).toBe('x'.repeat(300))
+    await user.click(inPanel().getByRole('button', { name: 'less' }))
+    expect(value()).toBe('x'.repeat(120) + '…')
+    cleanup()
+    await shown(agentAttempt({ findings: [cited('x'.repeat(120))] }))
+    expect(value()).toBe('x'.repeat(120))
+    expect(inPanel().queryByRole('button', { name: 'more' })).toBeNull()
   })
   it('writes the relations as one line', async () => {
     await shown(agentAttempt({ findings: [{ ...base, relations: [{ kind: 'parent_of', from_span_id: ROOT, to_span_id: TOOL }, { kind: 'retry_of', from_span_id: TOOL, to_span_id: 'ffffffffffffffff' }] }] }), {}, { labels: new Map([[ROOT, 'tool.run']]) })
@@ -357,6 +371,12 @@ describe('the panel in the trace', () => {
     await user.click(inPanel().getByRole('button', { name: 'Close investigation' }))
     expect(screen.queryByRole('region', { name: 'Investigation' })).toBeNull()
     expect(document.activeElement).toBe(button)
+  })
+  it('an evidence row shows the field in plain words with the recorded value', async () => {
+    const user = await open({ latest: ok(agentAttempt()) })
+    await user.click(await screen.findByRole('button', { name: 'Investigation · Completed' }))
+    const rows = within(await inPanel().findByRole('list', { name: 'Evidence' })).getAllByRole('listitem')
+    expect(rows.map(row => [row.querySelector('button').textContent, row.querySelector('.mono').textContent])).toEqual([['Status', 'ERROR'], ['Input', '"quantity":0']])
   })
   it('resizes with the divider and closes on Escape', async () => {
     const user = await open({ latest: ok(abstained()) })

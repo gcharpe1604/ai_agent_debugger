@@ -3,7 +3,7 @@
     part 1 (bare)   one call: the submit_findings tool with strict: true, forced by the tool
                     choice, thinking disabled. Prints stop reason, usage and latency.
     part 2 (agent)  a schema warm-up, then one full AgentInvestigator run on a stored trace in
-                    scripts/fixtures (--scenario TOOL-03, the default, or TOOL-07; in-memory stores, no database).
+                    scripts/fixtures (--scenario TOOL-03, the default, TOOL-07 or RAG-04; in-memory stores, no database).
                     Prints outcome, findings, grounding codes, turns, tool calls, tokens and latency.
 
 Run from the repo root:
@@ -67,6 +67,7 @@ from agent_debugger_api.trace_writer.content_hash import content_hash
 FIXTURES = {
     "TOOL-03": Path(__file__).parent / "fixtures" / "tool_03_trace.json",  # a tool call fails, the run fails
     "TOOL-07": Path(__file__).parent / "fixtures" / "tool_07_trace.json",  # a tool call fails, its retry succeeds
+    "RAG-04": Path(__file__).parent / "fixtures" / "rag_04_trace.json",  # every span OK; the answer contradicts the document it cites
 }
 FIXTURE = FIXTURES["TOOL-03"]
 

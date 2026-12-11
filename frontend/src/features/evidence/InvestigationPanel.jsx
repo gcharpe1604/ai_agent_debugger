@@ -49,8 +49,20 @@ function Steps({ repository, attemptId, spanName }) {
   return <ol aria-label="Investigation steps">{calls.map(step => <li key={step.no}>{stepLabel(step, spanName)}{step.isError && <span className="error-text"> · returned an error</span>}</li>)}</ol>
 }
 
+const VALUE_CHARS = 120
+// A cited value: the first 120 characters, the rest behind "more".
+function CitedValue({ text }) {
+  const [open, setOpen] = useState(false)
+  const characters = [...text], long = characters.length > VALUE_CHARS
+  return <div className="finding-quote">
+    <span className="mono">{long && !open ? characters.slice(0, VALUE_CHARS).join('') + '…' : text}</span>
+    {long && <button type="button" className="text-button clamp-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'less' : 'more'}</button>}
+  </div>
+}
+
 function EvidenceRow({ citation, finding, spanName, openSpan }) {
   const quote = citation.text ?? citation.quote
+  const value = quote || citation.value
   // The row names its span only when it is not the one the card is about.
   const place = !citation.spanId ? citation.title : citation.spanId !== finding.spanId ? spanName(citation.spanId, citation.title) : null
   const label = [citation.label, place].filter(Boolean).join(' · ')
@@ -58,7 +70,7 @@ function EvidenceRow({ citation, finding, spanName, openSpan }) {
     {citation.spanId
       ? <button type="button" className="text-button" title="Show in the trace" onClick={() => openSpan(citation.spanId, { field: citation.recordedField, key: citation.key, quote })}>{label}</button>
       : <span>{label}</span>}
-    {quote && <Clamp lines={2} className="finding-quote mono">{quote}</Clamp>}
+    {value ? <CitedValue text={value}/> : <span className="finding-unquoted">No text quoted</span>}
   </li>
 }
 

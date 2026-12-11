@@ -83,7 +83,7 @@ def attempt_record(**overrides) -> AnalysisAttempt:
         "mode": "bounded_read_only",
         "provider_name": "stub-scripted-loop",
         "model_id": "scripted-1",
-        "prompt_version": "agent-v5",
+        "prompt_version": "agent-v6",
         "created_at": 1_000,
     }
     fields.update(overrides)
@@ -143,7 +143,7 @@ class RoundTripTests(StoreCase):
             (row.id, row.user_id, row.project_id, row.trace_id, row.status, row.outcome),
             (attempt.attempt_id, USER_A, PROJECT_A, TRACE_1, "completed", "findings"),
         )
-        self.assertEqual((row.provider, row.model_id, row.prompt_version), ("stub-scripted-loop", "scripted-1", "agent-v5"))
+        self.assertEqual((row.provider, row.model_id, row.prompt_version), ("stub-scripted-loop", "scripted-1", "agent-v6"))
         self.assertEqual((row.turns, row.tool_calls, row.forced_submit, row.forced_reason), (3, 3, False, None))
         self.assertEqual((row.failure_code, row.failure_detail, row.grammar_cold), (None, None, None))
         self.assertEqual((row.created_at, row.started_at, row.finished_at), (attempt.created_at, attempt.started_at, attempt.finished_at))

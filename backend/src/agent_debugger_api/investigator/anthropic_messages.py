@@ -45,12 +45,17 @@ provider's message. The key is read by the SDK from `ANTHROPIC_API_KEY`; this
 module never reads, logs or stores it. The SDK does not retry (`max_retries=0`):
 the loop retries a transient error once.
 
+On 429 and 529 (overloaded) the error also says how long to wait before that
+retry (`ProviderError.wait_s`): the `retry-after` header in seconds, at most
+20 s, or 3 s when the header is missing or is not a number of seconds.
+
 Environment: `ANTHROPIC_API_KEY`, `INVESTIGATOR_MODEL_ID` (default `DEFAULT_MODEL_ID`).
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from collections.abc import Mapping, Sequence
@@ -76,6 +81,9 @@ DEFAULT_MODEL_ID = "claude-haiku-5-5"
 TIMEOUT_S = 60.0
 EPHEMERAL = {"type": "ephemeral"}
 THINKING_OFF = {"type": "disabled"}
+BUSY_STATUSES = frozenset({429, 529})  # rate limited, overloaded
+MAX_RETRY_WAIT_S = 20.0
+DEFAULT_RETRY_WAIT_S = 3.0
 
 _STOP_REASONS: dict[str, StopReason] = {
     "end_turn": "end_turn",
@@ -108,6 +116,18 @@ def error_kind(error: BaseException) -> tuple[ProviderErrorKind, str]:
     if isinstance(error, anthropic.APIStatusError) and error.status_code >= 500:  # 529 OverloadedError, 504
         return "unavailable", code
     return "bad_response", code
+
+
+def retry_wait_s(error: BaseException) -> float:
+    """Seconds to wait before retrying `error`; 0 unless the API said it is busy."""
+    if getattr(error, "status_code", None) not in BUSY_STATUSES:
+        return 0.0
+    headers = getattr(getattr(error, "response", None), "headers", None) or {}
+    try:
+        seconds = float(headers.get("retry-after"))
+    except (TypeError, ValueError):  # no header, or an HTTP date
+        return DEFAULT_RETRY_WAIT_S
+    return min(seconds, MAX_RETRY_WAIT_S) if math.isfinite(seconds) and seconds >= 0 else DEFAULT_RETRY_WAIT_S
 
 
 def tools_param(tools: Sequence[ToolDef]) -> list[dict]:
@@ -216,7 +236,7 @@ class AnthropicToolLoopProvider:
             response = self._client.messages.create(**kwargs)
         except Exception as error:  # noqa: BLE001 - every failure becomes a ProviderError kind
             kind, code = error_kind(error)
-            raise ProviderError(kind, code) from None  # no chained exception carrying provider text
+            raise ProviderError(kind, code, wait_s=retry_wait_s(error)) from None  # no chained exception carrying provider text
         elapsed_ms = int((time.monotonic() - started) * 1000)
         usage = getattr(response, "usage", None)
         return StepResponse(

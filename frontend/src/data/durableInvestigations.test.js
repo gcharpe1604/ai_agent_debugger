@@ -69,6 +69,26 @@ describe('durable investigation adapter', () => {
     expect(resolveCitation(finding.citations[0], status, latest.snapshotId).available).toBe(false)  // no current value is substituted
   })
 
+  it('gives each citation its quote, or the value the trace records', async () => {
+    const span = { span_id: TOOL, content_hash: 'h1', name: 'Reserve', status: { code: 'ERROR', description: 'bad quantity' }, error_type: 'ToolError', attempt: 2, retry_of_span_id: ROOT, attributes: { sku: 'KIT', blank: '' }, events: [{ name: 'start' }, { name: 'exception' }] }
+    const values = async (evidence, versions) => {
+      const [finding] = agentAttempt().findings
+      const body = agentAttempt({ findings: [{ ...finding, evidence: evidence.map(item => ({ span_id: TOOL, content_hash: null, key: null, event_index: null, quote: null, ...item })) }] })
+      const repository = createDurableInvestigations(fetcher({ latest: ok(body) }), { project: 'default', readRun: async () => ({ run: { id: traceId }, spanNames: new Map(), versions }) })
+      return (await repository.readInvestigation(args)).attempts[0].findings[0].citations.map(citation => citation.value)
+    }
+    const one = new Map([[TOOL, [span]]])
+    expect(await values([
+      { field: 'status_code' }, { field: 'status_description' }, { field: 'error_type' }, { field: 'span_name' }, { field: 'attempt' }, { field: 'retry_of_span_id' },
+      { field: 'attribute', key: 'sku' }, { field: 'event', event_index: 1 }, { field: 'input_payload', quote: '"quantity":0' }, { field: 'status_code', quote: 'ERR' },
+    ], one)).toEqual(['ERROR', 'bad quantity', 'ToolError', 'Reserve', '2', ROOT, 'KIT', 'exception', '"quantity":0', 'ERR'])
+    // nothing recorded, no such key, event or span, and payloads, whose text the trace read does not hold
+    expect(await values([{ field: 'attribute', key: 'blank' }, { field: 'attribute', key: 'none' }, { field: 'event', event_index: 9 }, { field: 'input_payload' }, { field: 'status_code', span_id: ROOT }], one)).toEqual(Array(5).fill(undefined))
+    // several versions: only the one the citation names
+    const two = new Map([[TOOL, [span, { ...span, content_hash: 'h2', status: { code: 'OK' } }]]])
+    expect(await values([{ field: 'status_code' }, { field: 'status_code', content_hash: 'h2' }], two)).toEqual([undefined, 'OK'])
+  })
+
   it('names a Bedrock provider with model and region', async () => {
     const { investigationRepository } = await connected(fetcher({ latest: ok(attempt({ provider: bedrock })), provider: ok(bedrock) }))
     const data = await investigationRepository.readInvestigation(args)

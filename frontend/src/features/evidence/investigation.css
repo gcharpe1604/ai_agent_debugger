@@ -28,8 +28,12 @@
 .investigation-panel .finding-relations { color: var(--color-text-secondary); font-size: var(--text-xs); }
 .finding-card h4 { margin: var(--space-3) 0 0; color: var(--color-muted); font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .finding-evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: var(--space-1) 0 0; padding: 0; list-style: none; font-size: var(--text-xs); }
+/* A short value sits beside its field; a long one wraps under it. */
+.finding-evidence li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); }
 .finding-evidence .text-button { padding: 0; text-align: left; }
-.finding-quote { padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); background: var(--color-subtle); font-size: var(--text-xs); white-space: pre-wrap; }
+.finding-quote { min-width: 0; max-width: 100%; padding: 2px var(--space-2); overflow-wrap: anywhere; border-radius: var(--radius-control); background: var(--color-subtle); font-size: var(--text-xs); white-space: pre-wrap; }
+.finding-quote .clamp-more { margin-left: var(--space-2); }
+.finding-unquoted { color: var(--color-muted); }
 .finding-view { display: inline-block; margin-top: var(--space-3); color: var(--color-text-secondary); font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 3px; }
 
 .investigation-section { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--color-border); }

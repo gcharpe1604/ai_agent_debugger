@@ -172,7 +172,9 @@ export function createDurableAdapters(fetcher = fetch, { onUnauthorized } = {}) 
     project: DURABLE_PROJECT, onUnauthorized,
     async readRun(runId, signal) {
       const body = await readTraceBody(runId, signal)
-      return { run: runView(body.run), spanNames: new Map(body.spans.map(span => [span.span_id, span.name])) }
+      const versions = new Map()  // span id -> every stored version
+      for (const span of body.spans) versions.set(span.span_id, [...(versions.get(span.span_id) || []), span])
+      return { run: runView(body.run), spanNames: new Map(body.spans.map(span => [span.span_id, span.name])), versions }
     },
   })
   return {
