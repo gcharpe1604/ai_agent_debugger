@@ -110,7 +110,8 @@ describe('Evidence Focus', () => {
     expect(screen.getByRole('searchbox', { name: 'Search loaded spans' }).value).toBe('classify')
     expect(screen.getByRole('button', { name: 'Reveal selected span' })).toBeTruthy()
     expect(window.location.hash).toContain('from=1071')
-    await user.click(screen.getByRole('link', { name: 'Back to evidence' }))
+    expect(screen.queryByRole('link', { name: /evidence/i })).toBeNull()  // the trace page does not link here
+    window.history.back()
     await screen.findByRole('heading', { name: 'Retrieved policy differs from the authoritative source' })
     expect(screen.getByLabelText('Source A citation').value).toBe('model')
     expect(screen.getByLabelText('Source B citation').value).toBe('document')
@@ -121,8 +122,7 @@ describe('Evidence Focus', () => {
     await screen.findByRole('tree', { name: 'Execution spans' })
     await user.click(screen.getByRole('treeitem', { name: /classify-request/ }))
     await user.click(screen.getByRole('tab', { name: 'Metadata' }))
-    await user.click(screen.getByRole('button', { name: 'Investigation · Completed' }))
-    await user.click(await screen.findByRole('link', { name: 'Open evidence view' }))
+    window.location.hash = '#/projects/agent-examples/runs/R-1042/evidence'
     await screen.findByRole('heading', { name: 'Retrieved policy differs from the authoritative source' })
     await user.click(screen.getByRole('link', { name: 'Back to trace' }))
     await screen.findByRole('tree', { name: 'Execution spans' })

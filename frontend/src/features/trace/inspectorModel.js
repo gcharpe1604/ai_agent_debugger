@@ -1,9 +1,11 @@
+import { hasCapturedValue } from './capture.js'
+
 // Errors recorded for one span: its exception events, or 1 when the span has an
-// error message, an error type or an ERROR status but no exception event.
+// error message, type or payload, or an ERROR status, but no exception event.
 export function spanErrorCount(span, data) {
   const exceptions = Array.isArray(data?.events) ? data.events.filter(event => event?.name === 'exception').length : 0
   if (exceptions) return exceptions
-  return data?.error || data?.errorType || (data?.status ?? span?.status) === 'ERROR' ? 1 : 0
+  return data?.error || data?.errorType || hasCapturedValue(data?.errorPayload, data?.errorCapture) || (data?.status ?? span?.status) === 'ERROR' ? 1 : 0
 }
 
 // Inspector tabs in order. The Errors tab is left out when the span has none.

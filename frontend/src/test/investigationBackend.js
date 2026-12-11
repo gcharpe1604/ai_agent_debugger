@@ -84,8 +84,8 @@ export const INV = `/api/v1/projects/default/runs/${traceId}/investigations`
 export const BY_ID = `/api/v1/investigations/${ID}`
 
 // A stand-in backend. POST answers 202 with the attempt id; each GET by id answers the next entry of
-// `polls`, then `result`, which from then on is also the latest attempt.
-export function fetcher({ latest = fail(404), post = ok({ attempt_id: ID }, 202), result = attempt(), polls = [], provider = ok(scripted), steps = ok({ attempt_id: ID, steps: STEPS }), finishedAnyway = null } = {}) {
+// `polls`, then `result`, which from then on is also the latest attempt. `span` adds to the stored TOOL span.
+export function fetcher({ latest = fail(404), post = ok({ attempt_id: ID }, 202), result = attempt(), polls = [], provider = ok(scripted), steps = ok({ attempt_id: ID, steps: STEPS }), finishedAnyway = null, span = {} } = {}) {
   const state = { latest, polls: [...polls] }
   return vi.fn(async (url, init = {}) => {
     if (url === '/api/v1/auth/me') return ok(me)
@@ -105,7 +105,8 @@ export function fetcher({ latest = fail(404), post = ok({ attempt_id: ID }, 202)
     if (url === BY_ID + '/steps') return typeof steps === 'function' ? steps() : steps
     if (url === INV + '/latest') return state.latest
     if (url.endsWith('/runs/' + traceId)) return ok(traceBody)
-    if (url.endsWith(`/runs/${traceId}/spans/${TOOL}`)) return ok({ run, span_id: TOOL, parent_span_id: ROOT, recorded_parent_span_id: ROOT, flags: [], versions: [{ ...tool, input_payload: CITED, input_state: 'captured' }], retry_of: null, retries: [] })
+    if (url.endsWith(`/runs/${traceId}/spans/${TOOL}`)) return ok({ run, span_id: TOOL, parent_span_id: ROOT, recorded_parent_span_id: ROOT, flags: [], versions: [{ ...tool, input_payload: CITED, input_state: 'captured', ...span }], retry_of: null, retries: [] })
+    if (url.endsWith(`/runs/${traceId}/spans/${ROOT}`)) return ok({ run, span_id: ROOT, parent_span_id: null, recorded_parent_span_id: null, flags: [], versions: [version({})], retry_of: null, retries: [] })
     if (url.includes('/default/runs?')) return ok({ project: 'default', runs: [run], next_cursor: null })
     throw new Error('unexpected read: ' + url)
   })

@@ -1,10 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import Icon from '../../components/Icon.jsx'
 import Timestamp from '../../components/Timestamp.jsx'
-import { evidenceHref } from '../../app/routes.jsx'
 import { formatSpanDuration } from '../../app/format.js'
 import Clamp from './Clamp.jsx'
-import { evidenceQuery } from './evidenceState.js'
 import { FORCED_LABELS, adjustmentLabel, claimLabel, rejectionLabel, stepLabel } from './investigationLabels.js'
 import { effortLine, limitationList, rejectedLine, relationLine, sortFindings, verdict } from './investigationModel.js'
 import './investigation.css'
@@ -68,13 +66,13 @@ function EvidenceRow({ citation, finding, spanName, openSpan }) {
   const label = [citation.label, place].filter(Boolean).join(' · ')
   return <li>
     {citation.spanId
-      ? <button type="button" className="text-button" title="Show in the trace" onClick={() => openSpan(citation.spanId, { field: citation.recordedField, key: citation.key, quote })}>{label}</button>
+      ? <button type="button" className="text-button" title="Show in the trace" onClick={() => openSpan(citation.spanId, { field: citation.recordedField, key: citation.key, eventIndex: citation.eventIndex, quote })}>{label}</button>
       : <span>{label}</span>}
     {value ? <CitedValue text={value}/> : <span className="finding-unquoted">No text quoted</span>}
   </li>
 }
 
-function Finding({ finding, href, spanName, openSpan }) {
+function Finding({ finding, spanName, openSpan }) {
   const priority = String(finding.priority).toUpperCase()
   const relations = relationLine(finding, spanName)
   return <li className="finding-card">
@@ -91,7 +89,6 @@ function Finding({ finding, href, spanName, openSpan }) {
       <h4>Evidence</h4>
       <ul className="finding-evidence" aria-label="Evidence">{finding.citations.map(citation => <EvidenceRow key={citation.id} citation={citation} finding={finding} spanName={spanName} openSpan={openSpan}/>)}</ul>
     </>}
-    <a className="finding-view" href={href}>Open evidence view</a>
   </li>
 }
 
@@ -103,14 +100,14 @@ function Subline({ attempt }) {
 }
 
 // A finished attempt: the verdict, its findings and the collapsed sections.
-function Result({ attempt, repository, findingHref, spanName, openSpan }) {
+function Result({ attempt, repository, spanName, openSpan }) {
   const headline = verdict(attempt), kind = VERDICT_STATUS[headline.kind]
   const findings = sortFindings(attempt.findings), limits = limitationList(attempt)
   return <>
     <div className="investigation-verdict"><span className="status-label" data-kind={kind}><Icon name={`status-${kind}`}/></span><h2>{headline.text}</h2></div>
     {attempt.state === 'Failed' && <p role="alert">{attempt.error}</p>}
     <Subline attempt={attempt}/>
-    {findings.length > 0 && <ul className="finding-cards" aria-label="Findings">{findings.map(finding => <Finding key={finding.id} finding={finding} href={findingHref(attempt, finding)} spanName={spanName} openSpan={openSpan}/>)}</ul>}
+    {findings.length > 0 && <ul className="finding-cards" aria-label="Findings">{findings.map(finding => <Finding key={finding.id} finding={finding} spanName={spanName} openSpan={openSpan}/>)}</ul>}
     {limits.length > 0 && <Section title={`What it couldn't check (${limits.length})`}><ul>{limits.map(text => <li key={text}>{text}</li>)}</ul></Section>}
     {attempt.state === 'Completed' && attempt.rejected && <Section title={`Verification: ${rejectedLine(attempt.rejected.length)}`}>
       {attempt.rejected.length + attempt.adjusted.length > 0 && <ul>
@@ -127,7 +124,7 @@ function Result({ attempt, repository, findingHref, spanName, openSpan }) {
 }
 
 // What the panel says about the investigation, by its state.
-function Body({ investigation, repository, findingHref, spanName, openSpan }) {
+function Body({ investigation, repository, spanName, openSpan }) {
   const { data, attempt, busy, error, reread, connected, provider, working, since, stalled, limitMinutes, checkAgain, investigate } = investigation
   if (working) return <div className="investigation-progress">
     <h2 role="status">Investigating…</h2>
@@ -137,7 +134,7 @@ function Body({ investigation, repository, findingHref, spanName, openSpan }) {
   if (stalled) return <div role="alert"><p>The investigation is still running after {limitMinutes} minutes. This page stopped checking.</p><button type="button" className="button small" onClick={checkAgain}>Check again</button></div>
   if (busy) return <p role="status">Loading investigation…</p>
   if (error) return <div role="alert"><p>{error}</p><button type="button" className="button small" onClick={reread}>Retry investigation read</button></div>
-  if (attempt && ['Completed', 'Failed'].includes(data.state)) return <Result key={attempt.id} attempt={attempt} repository={repository} findingHref={findingHref} spanName={spanName} openSpan={openSpan}/>
+  if (attempt && ['Completed', 'Failed'].includes(data.state)) return <Result key={attempt.id} attempt={attempt} repository={repository} spanName={spanName} openSpan={openSpan}/>
   return <>
     <h2>{data?.state === 'Not requested' ? 'Not investigated yet' : `Investigation ${String(data?.state || 'unavailable').toLowerCase()}`}</h2>
     {connected ? <button type="button" className="button small" onClick={investigate}>Investigate</button> : <p className="investigation-subline">Requesting an investigation is not connected here.</p>}
@@ -145,16 +142,14 @@ function Body({ investigation, repository, findingHref, spanName, openSpan }) {
 }
 
 // The right-hand Investigation panel of a trace. `openSpan(id, cite)` selects a span in the tree and
-// opens the inspector; `cite` ({ field, key, quote }) also shows and highlights the cited place.
+// opens the inspector; `cite` ({ field, key, eventIndex, quote }) also shows and highlights the cited place.
 // `focusKey` changes whenever the panel is opened on purpose, which moves focus into it.
-export default function InvestigationPanel({ investigation, repository, projectId, runId, search, labels, openSpan, close, hidden = false, focusKey = 0 }) {
+export default function InvestigationPanel({ investigation, repository, labels, openSpan, close, hidden = false, focusKey = 0 }) {
   const { data, working, stalled, busy, connected, investigate, requestError } = investigation
   const panel = useRef(null)
   useEffect(() => { if (focusKey) panel.current?.focus({ preventScroll: true }) }, [focusKey])
   const spanName = (id, fallback) => labels?.get(id) || fallback || `span ${id}`
-  const findingHref = (attempt, finding) => evidenceHref(projectId, runId, evidenceQuery(search, { Attempt: attempt.id, Finding: finding.id, A: '', B: '', Focus: '' }))
   const rerun = connected && !working && !stalled && !busy && { Completed: 'Run again', Failed: 'Retry' }[data?.state]
-  const earlier = (data?.attempts || []).slice(1).filter(previous => previous.state === 'Completed' && previous.findings.length > 0)
   return <section id="investigation-panel" className="investigation-panel" role="region" aria-label="Investigation" tabIndex="-1" ref={panel} hidden={hidden}>
     <header className="investigation-panel-head">
       <span className="investigation-panel-title">Investigation</span>
@@ -163,8 +158,7 @@ export default function InvestigationPanel({ investigation, repository, projectI
     </header>
     <div className="investigation-panel-body">
       {requestError && <p className="investigation-alert" role="alert">{requestError}</p>}
-      <Body investigation={investigation} repository={repository} findingHref={findingHref} spanName={spanName} openSpan={openSpan}/>
-      {!working && earlier.map(previous => <p key={previous.id}><a href={findingHref(previous, previous.findings[0])} aria-label={`View earlier findings · ${previous.label}`}>Earlier results · {previous.label} · {previous.findings.length} finding{previous.findings.length === 1 ? '' : 's'}</a></p>)}
+      <Body investigation={investigation} repository={repository} spanName={spanName} openSpan={openSpan}/>
     </div>
   </section>
 }

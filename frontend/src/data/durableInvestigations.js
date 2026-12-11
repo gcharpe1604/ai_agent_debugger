@@ -92,7 +92,7 @@ function citationView(evidence, index, { spanNames, versions }, findingId) {
     id: `${findingId}-e${index + 1}`, label: `${fieldLabel(evidence.field)}${detail}`,
     title: evidence.span_name || spanNames.get(evidence.span_id) || `Span ${evidence.span_id}`, kind: 'Span', field: evidence.field + detail,
     // What the trace inspector needs to show the cited place.
-    recordedField: evidence.field, key: evidence.key ?? undefined, text: typeof quote === 'string' ? quote : undefined,
+    recordedField: evidence.field, key: evidence.key ?? undefined, eventIndex: evidence.event_index ?? undefined, text: typeof quote === 'string' ? quote : undefined,
     value: typeof quote === 'string' ? quote : recordedValue(evidence, versions),
     spanId: evidence.span_id, contentHash: evidence.content_hash ?? undefined,
     ...(start >= 0 ? { quote, range: { start, end: start + quote.length } } : {}),

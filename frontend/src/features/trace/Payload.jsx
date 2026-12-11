@@ -13,8 +13,9 @@ export function JsonValue({ value, quote }) {
 // One captured payload (Input, Output, Arguments, Result) with its own
 // Formatted/Raw toggle and copy button. `format` is 'Readable' (Formatted) or
 // 'JSON' (Raw); pass `onFormat` to keep the choice outside this panel. The Raw
-// view highlights `quote`, the text an investigation finding cites.
-export default function Payload({ label, slot = label.toLowerCase(), value, capture, format = 'Readable', onFormat, quote }) {
+// view highlights `quote`, the text an investigation finding cites; when that text
+// is not found, `cited` marks the whole payload instead.
+export default function Payload({ label, slot = label.toLowerCase(), value, capture, format = 'Readable', onFormat, quote, cited }) {
   const [notice, setNotice] = useState('')
   const [local, setLocal] = useState(format)
   const current = onFormat ? format : local
@@ -25,7 +26,7 @@ export default function Payload({ label, slot = label.toLowerCase(), value, capt
     try { await navigator.clipboard.writeText(typeof value === 'string' ? value : JSON.stringify(value, null, 2)); setNotice(`${label} captured value copied`) }
     catch { setNotice('Clipboard unavailable. Select and copy the displayed captured value.') }
   }
-  return <section className="payload-section" data-payload={slot} aria-label={label}>
+  return <section className="payload-section" data-payload={slot} data-cited={cited || undefined} aria-label={label}>
     <div className="payload-heading">
       <h3>{label}</h3>
       <span className="payload-state" data-state={state}>{captureLabels[state] || 'Capture state unknown'}</span>

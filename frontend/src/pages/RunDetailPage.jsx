@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import AppShell from '../components/AppShell.jsx'
 import Icon from '../components/Icon.jsx'
 import StatusLabel from '../components/StatusLabel.jsx'
-import { runsHref, evidenceHref } from '../app/routes.jsx'
+import { runsHref } from '../app/routes.jsx'
 import InvestigationControl from '../features/evidence/InvestigationControl.jsx'
 import InvestigationPanel from '../features/evidence/InvestigationPanel.jsx'
 import { useInvestigation } from '../features/evidence/useInvestigation.js'
@@ -57,7 +57,6 @@ export default function RunDetailPage({ repository, investigationRepository, rou
             {outcome && <StatusLabel state={outcome}/>}
             {investigable && <div className="trace-run-actions">
               {!live && copyId}
-              {new URLSearchParams(route.search).has('evidenceAttempt') && <a className="button small" href={evidenceHref(project.id, route.runId, route.search)} aria-label="Back to evidence">Back to evidence</a>}
               <InvestigationControl investigation={investigation} panelOpen={panel.open} openPanel={openPanel} buttonRef={panelButton}/>
             </div>}
           </div>
@@ -66,7 +65,7 @@ export default function RunDetailPage({ repository, investigationRepository, rou
         {data.quality && <div className="trace-quality"><Icon name="error"/>{data.quality}</div>}
         <TraceWorkspace data={data} route={route} repository={repository} cache={cache} busy={busy} error={error} retryRead={retry} loadMore={setLimit} receivedOnly={live} investigation={investigable ? {
           ...panel, close: closePanel, badges,
-          render: pane => <InvestigationPanel {...pane} investigation={investigation} repository={investigationRepository} projectId={project.id} runId={route.runId} search={route.search} labels={labels} close={closePanel} focusKey={panel.revision}/>,
+          render: pane => <InvestigationPanel {...pane} investigation={investigation} repository={investigationRepository} labels={labels} close={closePanel} focusKey={panel.revision}/>,
         } : undefined}/>
       </>
         : <section className="boundary" aria-busy={busy}>{busy ? <p role="status">Loading captured trace structure…</p> : <><h2>Trace unavailable</h2><p role="alert">{error}</p><button className="button" onClick={retry}>Retry trace read</button></>}</section>}

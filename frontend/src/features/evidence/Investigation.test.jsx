@@ -9,7 +9,8 @@ import InvestigationControl from './InvestigationControl.jsx'
 import InvestigationPanel from './InvestigationPanel.jsx'
 import Clamp from './Clamp.jsx'
 import { useInvestigation } from './useInvestigation.js'
-import { BY_ID, ID, INV, ROOT, STEPS, TOOL, abstained, agentAttempt, attempt, bedrock, count, fail, failedAttempt, fetcher, ok, refused, traceId, wait } from '../../test/investigationBackend.js'
+import { CITE_MS } from '../trace/quote.js'
+import { BY_ID, ID, INV, ROOT, START, STEPS, TOOL, abstained, agentAttempt, attempt, bedrock, count, fail, failedAttempt, fetcher, ok, refused, traceId, wait } from '../../test/investigationBackend.js'
 
 const NOTE = "No model was called: INVESTIGATOR_PROVIDER is 'scripted'."
 const running = agentAttempt({ status: 'running', outcome: null, findings: [], rejected: [] })
@@ -229,7 +230,7 @@ describe('findings', () => {
     expect(rows.getAllByRole('listitem').map(row => row.textContent)).toEqual(['StatusNo text quoted', 'Input"quantity":0', 'Status · tool.runNo text quoted'])
     await user.click(rows.getByRole('button', { name: 'Input' }))
     expect(user.openSpan).toHaveBeenLastCalledWith(TOOL, { field: 'input_payload', key: undefined, quote: '"quantity":0' })
-    expect(inPanel().getByRole('link', { name: 'Open evidence view' }).getAttribute('href')).toContain('evidenceFinding=F-01')
+    expect(inPanel().queryByRole('link')).toBeNull()  // every link stays in the trace
   })
   it('cuts a cited value at 120 characters, in full on "more"', async () => {
     const cited = quote => ({ ...base, evidence: [{ ...base.evidence[1], quote }] })
@@ -364,6 +365,74 @@ describe('the panel in the trace', () => {
     await user.click(row(TOOL))
     expect(input.querySelector('mark')).toBeNull()  // a plain selection cites nothing
   })
+  describe('an evidence row opens the place that holds the field and highlights it', () => {
+    const tab = () => screen.getByRole('tab', { selected: true }).textContent
+    const inspector = () => screen.getByRole('region', { name: 'Span inspector' })
+    const highlighted = () => [...inspector().querySelectorAll('.cited-quote, [data-cited]:not(:has(.cited-quote))')].map(place => place.textContent)
+    const span = {
+      attempt: 2, retry_of_span_id: ROOT, attributes: { sku: 'SENSOR-KIT', note: 'x' }, output_payload: '{"code":"E42"}', output_state: 'captured',
+      error_payload: '{"type":"ToolError","message":"quantity must be positive"}', error_state: 'captured',
+      events: [{ name: 'started', time_unix_nano: START, attributes: {} }, { name: 'exception', time_unix_nano: START, attributes: { 'exception.message': 'quantity must be positive' } }],
+    }
+    const cite = async (evidence, options) => {
+      const [finding] = agentAttempt().findings
+      const user = await open({ span, latest: ok(agentAttempt({ findings: [{ ...finding, evidence: [{ ...finding.evidence[0], ...evidence }] }] })), ...options })
+      await user.click(await screen.findByRole('button', { name: 'Investigation · Completed' }))
+      const link = within(await inPanel().findByRole('list', { name: 'Evidence' })).getByRole('button')
+      await user.click(link)
+      await waitFor(() => expect(highlighted()).not.toEqual([]))
+      return { user, link }
+    }
+    it.each([
+      ['status_code', {}, 'Errors1', 'ERROR'],
+      ['status_code', { span_id: ROOT }, 'Metadata', 'OK'],
+      ['status_description', { quote: 'quantity' }, 'Errors1', 'quantity'],
+      ['error_type', {}, 'Errors1', 'ToolError'],
+      ['error_payload', { quote: 'must be positive' }, 'Errors1', 'must be positive'],
+      ['input_payload', { quote: '"quantity":0' }, 'Input / Output', '"quantity": 0'],
+      ['output_payload', { quote: 'E42' }, 'Input / Output', 'E42'],
+      ['attribute', { key: 'sku', quote: 'SENSOR' }, 'Metadata', 'SENSOR'],
+      ['attribute', { key: 'sku' }, 'Metadata', 'SENSOR-KIT'],
+      ['event', { event_index: 1, quote: 'must be positive' }, 'Events', 'must be positive'],
+      ['event', { event_index: 1, quote: 'exception' }, 'Events', 'exception'],
+      ['span_name', {}, 'Metadata', 'LocalTools.invoke'],
+      ['attempt', {}, 'Metadata', '2'],
+      ['retry_of_span_id', {}, 'Metadata', ROOT],
+    ])('%s %o', async (field, evidence, opened, text) => {
+      await cite({ field, ...evidence })
+      expect(row(evidence.span_id || TOOL).getAttribute('aria-selected')).toBe('true')
+      expect(tab()).toBe(opened)
+      expect(highlighted()).toEqual([text])
+    })
+    it('marks the whole payload when the quote is not in what is displayed, or there is none', async () => {
+      await cite({ field: 'input_payload', quote: 'not there' })
+      expect(inspector().querySelector('[data-cited]').getAttribute('aria-label')).toBe('Arguments')
+      expect(inspector().querySelector('.cited-quote')).toBeNull()
+      cleanup()
+      await cite({ field: 'output_payload' })
+      expect(inspector().querySelector('[data-cited]').getAttribute('aria-label')).toBe('Result')
+    })
+    it('marks only the cited event', async () => {
+      await cite({ field: 'event', event_index: 0 })
+      expect([...inspector().querySelectorAll('.recorded-event')].map(event => event.hasAttribute('data-cited'))).toEqual([true, false])
+    })
+    it('scrolls the cited place to the middle of the inspector', async () => {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+        const [top, height] = this.matches('.cited-quote') ? [900, 20] : this.matches('.inspector-body') ? [100, 400] : [0, 600]
+        return { width: 1400, height, top, left: 0, right: 1400, bottom: top + height, x: 0, y: top }
+      })
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(400)
+      await cite({ field: 'output_payload', quote: 'E42' })
+      expect(inspector().querySelector('.inspector-body').scrollTop).toBe(610)  // 900 - 100 - (400 - 20) / 2
+    })
+    it('drops the highlight after a few seconds, and shows it again on the next click', async () => {
+      const { user, link } = await cite({ field: 'status_code' })
+      await waitFor(() => expect(highlighted()).toEqual([]), { timeout: CITE_MS + 2000 })
+      expect(tab()).toBe('Errors1')
+      await user.click(link)
+      expect(highlighted()).toEqual(['ERROR'])
+    })
+  })
   it('[×] gives the focus back to the header button', async () => {
     const user = await open({ latest: ok(agentAttempt()) })
     const button = await screen.findByRole('button', { name: 'Investigation · Completed' })
@@ -406,7 +475,8 @@ describe('the panel in the trace', () => {
   it('is still open after the evidence view', async () => {
     const user = await open({ latest: ok(agentAttempt()) })
     await user.click(await screen.findByRole('button', { name: 'Investigation · Completed' }))
-    await user.click(await inPanel().findByRole('link', { name: 'Open evidence view' }))
+    expect(screen.queryByRole('link', { name: /evidence/i })).toBeNull()
+    window.location.hash = `#/projects/default/runs/${traceId}/evidence?evidenceFinding=F-01`  // an old link
     expect(await screen.findByRole('heading', { name: 'Observed failure · LocalTools.invoke' })).toBeTruthy()
     const paneB = screen.getByRole('region', { name: 'Source B' })
     expect((await within(paneB).findAllByText('"quantity":0')).length).toBeGreaterThan(0)

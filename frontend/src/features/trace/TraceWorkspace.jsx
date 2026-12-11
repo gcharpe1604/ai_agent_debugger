@@ -66,7 +66,7 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
   const selectedPosition = view.rows.findIndex(row => row.id === ui.selected)
   const selectionHidden = !!span && (selectedPosition < 0 || selectedPosition * ROW_HEIGHT < top || (selectedPosition + 1) * ROW_HEIGHT > top + explorerSize.height)
   const timeWindow = ui.timeWindow ? normalizeWindow(ui.timeWindow, timing.navigationExtent) : { start: timing.extent.start, end: timing.extent.end }
-  useEffect(() => { cache.set(scope, { ...ui, limit: data.spans.length, investigation: !!investigation?.open }) }, [cache, scope, ui, data.spans.length, investigation?.open])
+  useEffect(() => { cache.set(scope, { ...ui, cite: null, limit: data.spans.length, investigation: !!investigation?.open }) }, [cache, scope, ui, data.spans.length, investigation?.open])
   const writeUrl = useCallback(values => {
     // Several controls may update during one click (for example restore + dismiss).
     // Merge into the current URL so a later dismissal cannot overwrite that query.
@@ -93,7 +93,7 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
     patch({ selected: id, active: id, open: true, over: investigation?.revision, cite: null, notice: '' })
     writeUrl({ span: id, panel: '' })
   }
-  // `cite` ({ field, key, quote }) also shows and highlights the place a finding cites on the span.
+  // `cite` ({ field, key, eventIndex, quote }) also shows and highlights the place a finding cites on the span.
   function jump(id, cite) {
     if (!index.byId.has(id)) { patch({ pending: id, notice: `Span ${id} is not in loaded structure.${total === null ? ' Total structure size is unknown; lookup covers loaded spans only.' : data.spans.length < total ? ' Load more local spans to continue.' : ' It is unavailable in the received trace.'}` }); return }
     const parents = ancestors(index, id).map(parent => parent.id)

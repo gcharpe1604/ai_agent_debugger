@@ -89,7 +89,7 @@ function recordedError(version) {
   const type = version.error_type || (value && typeof value === 'object' ? value.type : null) || exception?.['exception.type']
   return {
     error: message || undefined, errorType: type || undefined,
-    errorPayload: value, errorCapture: stored.capture, statusDescription: version.status.description || null,
+    recordedErrorType: version.error_type || null, errorPayload: value, errorCapture: stored.capture, statusDescription: version.status.description || null,
   }
 }
 
@@ -161,7 +161,7 @@ export function createDurableAdapters(fetcher = fetch, { onUnauthorized } = {}) 
         attributes: { ...recorded, ...version.attributes, 'otel.trace_id': version.trace_id, 'otel.span_id': version.span_id, 'otel.parent_span_id': version.parent_span_id, 'otel.start_time_unix_nano': version.start_time_unix_nano, 'otel.end_time_unix_nano': version.end_time_unix_nano },
         events: version.events.map(event => ({ name: event.name, atMs: elapsed(event.time_unix_nano, body.run.start_time_unix_nano), attributes: event.attributes })),
         ...recordedError(version),
-        retryOf: reference(body.retry_of), retries: body.retries.map(reference),
+        retryOfId: version.retry_of_span_id || null, retryOf: reference(body.retry_of), retries: body.retries.map(reference),
         input: input.value, inputCapture: input.capture, output: output.value, outputCapture: output.capture,
         // Every stored version of a conflicted span. The first one is displayed; none is "correct".
         versions: body.versions.map(item => ({ contentHash: item.content_hash, receivedAt: item.received_at_unix_nano, name: item.name, status: item.status.code, parentId: item.parent_span_id })),

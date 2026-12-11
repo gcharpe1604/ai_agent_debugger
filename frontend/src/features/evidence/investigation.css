@@ -34,7 +34,6 @@
 .finding-quote { min-width: 0; max-width: 100%; padding: 2px var(--space-2); overflow-wrap: anywhere; border-radius: var(--radius-control); background: var(--color-subtle); font-size: var(--text-xs); white-space: pre-wrap; }
 .finding-quote .clamp-more { margin-left: var(--space-2); }
 .finding-unquoted { color: var(--color-muted); }
-.finding-view { display: inline-block; margin-top: var(--space-3); color: var(--color-text-secondary); font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 3px; }
 
 .investigation-section { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
 .investigation-section h3 { margin: 0; }

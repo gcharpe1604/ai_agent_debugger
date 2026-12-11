@@ -204,7 +204,9 @@
 .trace-workbench[data-mode="single"] :is(.span-inspector, .investigation-panel) { position: absolute; inset: 0; width: 100%; border-left: 0; }
 /* Split: tree, then a divider and a pane for the inspector, the investigation panel or both. */
 .trace-workbench[data-mode="split"] { grid-template-columns: minmax(420px,1fr) var(--side-panes); }
-.cited-quote { border-radius: 2px; background: var(--color-warning-surface); color: var(--color-text); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* Without a highlighted quote in it, the whole cited place. The outline is inset: payload sections clip. */
+[data-cited]:not(:has(.cited-quote)) { background: var(--color-warning-surface); outline: 1px solid var(--color-warning); outline-offset: -1px; }
+.cited-quote { border-radius: 2px; background: var(--color-warning-surface); color: var(--color-text); outline: 1px solid var(--color-warning); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 /* A span an investigation finding is about: a flag in the priority's colour. */
 .finding-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: var(--radius-control); background: var(--color-subtle); color: var(--color-text-secondary); }
 .finding-badge .icon { width: 12px; height: 12px; }

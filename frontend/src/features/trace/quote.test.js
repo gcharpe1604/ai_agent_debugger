@@ -23,5 +23,5 @@ describe('the inspector view of a cited field', () => {
     ['event', undefined, 'ERROR', { tab: 'Events' }],
     ['span_name', 'q', 'OK', { tab: 'Attributes' }],
   ])('%s', (field, quote, status, view) => expect(citedView({ field, quote }, { status }, ui)).toEqual(view))
-  it('filters Metadata to a cited attribute', () => expect(citedView({ field: 'attribute', key: 'debugger.step' }, {}, ui)).toEqual({ tab: 'Attributes', rawAttributes: true, attributeSearch: 'debugger.step' }))
+  it('opens every recorded attribute for a cited one', () => expect(citedView({ field: 'attribute', key: 'debugger.step' }, {}, ui)).toEqual({ tab: 'Attributes', rawAttributes: true, attributeSearch: '' }))
 })
