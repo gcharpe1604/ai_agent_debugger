@@ -162,10 +162,11 @@ def _int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def make_client(timeout_s: float = TIMEOUT_S) -> Any:
+def make_client(timeout_s: float = TIMEOUT_S, api_key: str | None = None) -> Any:
     import anthropic
 
-    return anthropic.Anthropic(timeout=timeout_s, max_retries=0)  # key from ANTHROPIC_API_KEY
+    # Without a key the SDK reads ANTHROPIC_API_KEY itself.
+    return anthropic.Anthropic(api_key=api_key, timeout=timeout_s, max_retries=0)
 
 
 class AnthropicToolLoopProvider:
@@ -181,8 +182,11 @@ class AnthropicToolLoopProvider:
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None, *, client: Any = None) -> AnthropicToolLoopProvider:
         env = os.environ if environ is None else environ
-        if client is None and not (env.get("ANTHROPIC_API_KEY") or "").strip():
-            raise ValueError("ANTHROPIC_API_KEY is not set")
+        if client is None:
+            api_key = (env.get("ANTHROPIC_API_KEY") or "").strip()
+            if not api_key:
+                raise ValueError("ANTHROPIC_API_KEY is not set")
+            client = make_client(api_key=api_key)
         return cls((env.get("INVESTIGATOR_MODEL_ID") or "").strip(), client=client)
 
     def create_kwargs(

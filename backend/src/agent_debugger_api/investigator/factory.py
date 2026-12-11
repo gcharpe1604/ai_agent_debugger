@@ -1,4 +1,4 @@
-"""Pick the investigator provider from the environment.
+"""Pick the investigator provider from the settings (`config.InvestigatorSettings`: environment, then `.env`).
 
     INVESTIGATOR_MODE      agent (default) | single
     INVESTIGATOR_PROVIDER  agent:  scripted (default) | anthropic | bedrock
@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 
+from ..config import get_investigator_settings
 from .provider import (
     InvestigatorProvider,
     Message,
@@ -49,8 +50,22 @@ class ProviderNotConfigured(Exception):
     """The chosen provider cannot be built here. The message never repeats a setting's value."""
 
 
+def _environ(environ: Mapping[str, str] | None) -> Mapping[str, str]:
+    return get_investigator_settings().environ() if environ is None else environ
+
+
+def _export_aws(env: Mapping[str, str]) -> None:
+    """Give boto3 the AWS settings: it takes its credentials from the process environment only.
+
+    A variable that is already set there stays, also when it is empty.
+    """
+    for name, value in env.items():
+        if name.startswith("AWS_"):
+            os.environ.setdefault(name, value)
+
+
 def mode_from_env(environ: Mapping[str, str] | None = None) -> str:
-    env = os.environ if environ is None else environ
+    env = _environ(environ)
     mode = (env.get("INVESTIGATOR_MODE") or "agent").strip().lower()
     if mode not in ("agent", "single"):
         raise ProviderNotConfigured("INVESTIGATOR_MODE must be 'agent' or 'single'")
@@ -59,13 +74,15 @@ def mode_from_env(environ: Mapping[str, str] | None = None) -> str:
 
 def provider_from_env(environ: Mapping[str, str] | None = None) -> InvestigatorProvider:
     """The single-call provider."""
-    env = os.environ if environ is None else environ
+    env = _environ(environ)
     choice = (env.get("INVESTIGATOR_PROVIDER") or "scripted").strip().lower()
     if choice == "scripted":
         return ScriptedProvider([SCRIPTED_DEFAULT_OUTPUT], repeat_last=True)
     if choice == "bedrock":
         from .bedrock_provider import BedrockProvider
 
+        if environ is None:
+            _export_aws(env)
         return BedrockProvider.from_env(env)
     raise ValueError("INVESTIGATOR_PROVIDER must be 'bedrock' or 'scripted'")
 
@@ -117,7 +134,7 @@ class ScriptedReader:
 
 def loop_provider_from_env(environ: Mapping[str, str] | None = None) -> ToolLoopProvider:
     """The tool-loop provider."""
-    env = os.environ if environ is None else environ
+    env = _environ(environ)
     choice = (env.get("INVESTIGATOR_PROVIDER") or "scripted").strip().lower()
     if choice == "scripted":
         return ScriptedReader()
@@ -125,6 +142,8 @@ def loop_provider_from_env(environ: Mapping[str, str] | None = None) -> ToolLoop
         from . import bedrock_converse  # imported here: boto3 loads only when Bedrock is chosen
 
         try:
+            if environ is None:
+                _export_aws(env)
             return bedrock_converse.provider_from_env(env)
         except Exception as error:  # e.g. a region name boto3 refuses
             # The type only: the message can repeat a setting's value.

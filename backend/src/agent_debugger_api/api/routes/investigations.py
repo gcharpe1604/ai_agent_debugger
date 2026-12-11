@@ -40,7 +40,6 @@ the user's own user_id and project_id, so another user's trace or attempt is
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from typing import Any
@@ -57,6 +56,7 @@ from agent_debugger_api.api.routes.durable_runs import (
     project_id,
 )
 from agent_debugger_api.auth.deps import current_user
+from agent_debugger_api.config import get_investigator_settings
 from agent_debugger_api.contracts import TraceRead, TraceStore
 from agent_debugger_api.contracts.span_record import TraceId
 from agent_debugger_api.db.models import User
@@ -91,7 +91,7 @@ REFUSALS = {
 }
 
 # Investigations running at once in this process (INVESTIGATOR_MAX_CONCURRENT, default 1).
-RUNNING = threading.BoundedSemaphore(max(int(os.environ.get("INVESTIGATOR_MAX_CONCURRENT", "1")), 1))
+RUNNING = threading.BoundedSemaphore(get_investigator_settings().investigator_max_concurrent)
 
 
 def _not_configured() -> HTTPException:
@@ -155,13 +155,6 @@ async def _stored(call, *args):
             "Investigation store unavailable; retry later.",
             headers={"Retry-After": "1"},
         ) from None
-
-
-def _limit(name: str, default: int) -> int:
-    try:
-        return max(int(os.environ.get(name, default)), 0)
-    except ValueError:
-        return default
 
 
 def _refused(reason: str, limit: int | None = None) -> HTTPException:
@@ -293,8 +286,9 @@ async def create_investigation(
     try:
         # Counted while holding the slot, so two requests cannot both pass under the cap.
         since = time.time_ns() - DAY_NS
-        user_limit = _limit("INVESTIGATOR_DAILY_USER_LIMIT", 20)
-        global_limit = _limit("INVESTIGATOR_DAILY_GLOBAL_LIMIT", 200)
+        settings = get_investigator_settings()
+        user_limit = settings.investigator_daily_user_limit
+        global_limit = settings.investigator_daily_global_limit
         if await _stored(attempts.count_created_since, since, pid) >= user_limit:
             raise _refused("user_daily_limit", user_limit)
         if await _stored(attempts.count_created_since, since) >= global_limit:
