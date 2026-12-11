@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,6 +10,7 @@ from agent_debugger_api.traces.repository import LocalMemoryRepository
 from agent_debugger_api.api.router import api_router
 from agent_debugger_api.api.routes.auth import validation_error
 from agent_debugger_api.auth.settings import SESSION_COOKIE, SESSION_MAX_AGE_S, get_auth_settings
+from agent_debugger_api.config import get_investigator_settings
 from agent_debugger_api.ingest.kafka_publisher import KafkaSpanPublisher
 from agent_debugger_api.ingest.settings import get_ingest_settings
 from agent_debugger_api.investigator import attempt_store_pg
@@ -51,9 +51,9 @@ def start_investigator_warm_up(app: FastAPI) -> WarmUpGate | None:
     investigation routes use, and they wait for a warm-up in progress (`app.state.investigator_warm_up`).
     Never stops the app from starting.
     """
-    if (os.environ.get("INVESTIGATOR_PROVIDER") or "").strip().lower() not in ("bedrock", "anthropic"):
-        return None
     try:
+        if get_investigator_settings().investigator_provider.strip().lower() not in ("bedrock", "anthropic"):
+            return None
         if mode_from_env() != "agent":
             return None
         provider = loop_provider_from_env()

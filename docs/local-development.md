@@ -158,7 +158,9 @@ The investigator defaults to `INVESTIGATOR_MODE=agent` with `INVESTIGATOR_PROVID
 
 ### Tool loop on the Anthropic API (production provider)
 
-`INVESTIGATOR_PROVIDER=anthropic` runs the tool loop on the Anthropic Messages API (`investigator/anthropic_messages.py`). These are real, billed model calls. Settings: `ANTHROPIC_API_KEY` (read by the SDK); `INVESTIGATOR_MODEL_ID`, default `claude-haiku-5-5`. Check the key first:
+The backend reads every investigator setting from the environment or the repo-root `.env`; the environment wins, and a change needs a restart. The smoke scripts read the environment only.
+
+`INVESTIGATOR_PROVIDER=anthropic` runs the tool loop on the Anthropic Messages API (`investigator/anthropic_messages.py`). These are real, billed model calls. Settings: `ANTHROPIC_API_KEY`; `INVESTIGATOR_MODEL_ID`, default `claude-haiku-5-5`. Check the key first:
 
 ```powershell
 $env:ANTHROPIC_API_KEY = '<key>'

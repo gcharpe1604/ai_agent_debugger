@@ -7,13 +7,13 @@ loop behind the API, `investigator-agent.md` §11).
 
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from ..config import get_investigator_settings
 from .grounding import GroundedFinding, GroundingReportEntry, Outcome
 from .ledger import LedgerText
 from .loop import StepRecord
@@ -157,7 +157,7 @@ class InMemoryAttemptStore:
 
     def __init__(self, max_attempts: int | None = None) -> None:
         # Bounded: the oldest attempt (by created_at) is evicted on create past the cap.
-        self.max_attempts = max_attempts if max_attempts is not None else int(os.environ.get("INVESTIGATOR_MAX_ATTEMPTS", "200"))
+        self.max_attempts = max_attempts if max_attempts is not None else get_investigator_settings().investigator_max_attempts
         self._attempts: dict[UUID, AnalysisAttempt] = {}
         self._steps: dict[UUID, tuple[StepRecord, ...]] = {}
         self.ledgers: dict[UUID, tuple[LedgerText, ...]] = {}  # what `finish` was given; for tests
