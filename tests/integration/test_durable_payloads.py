@@ -187,7 +187,8 @@ class DurablePayloadTests(unittest.TestCase):
         # The app served by uvicorn on a loopback port; only the publisher and the key lookup are replaced.
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
-        server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+        # lifespan off: the app's startup sweep writes to the database of DATABASE_URL, which is not this test's.
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="off"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
         thread.start()
 

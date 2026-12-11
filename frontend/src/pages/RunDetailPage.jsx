@@ -14,6 +14,8 @@ import '../features/trace/trace.css'
 
 export default function RunDetailPage({ repository, investigationRepository, route, project, projects, cache }) {
   const live = project.dataSource === 'local'
+  // Durable storage has a connected investigator; the in-memory local profile does not.
+  const investigable = !live || project.storage === 'durable'
   const scope = `${project.id}/${route.runId}`
   const [limit, setLimit] = useState(() => {
     const value = Number(new URLSearchParams(route.search).get('loaded'))
@@ -40,8 +42,8 @@ export default function RunDetailPage({ repository, investigationRepository, rou
             <span className="trace-title-icon" aria-hidden="true"><Icon name="branch"/></span>
             <h1 title={data.run.service && data.run.service !== data.run.name ? `${data.run.name} · ${data.run.service}` : undefined}>{data.run.name || route.runId}</h1>
             {outcome && <StatusLabel state={outcome}/>}
-            {!live && <div className="trace-run-actions">
-              {copyId}
+            {investigable && <div className="trace-run-actions">
+              {!live && copyId}
               {new URLSearchParams(route.search).has('evidenceAttempt') && <a className="button small" href={evidenceHref(project.id, route.runId, route.search)} aria-label="Back to evidence">Back to evidence</a>}
               <InvestigationControl repository={investigationRepository} projectId={project.id} runId={route.runId} search={route.search}/>
             </div>}

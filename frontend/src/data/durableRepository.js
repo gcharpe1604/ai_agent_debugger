@@ -3,6 +3,7 @@
 // session cookie; a 401 calls onUnauthorized and throws kind 'expired'. Read
 // failures are thrown; nothing here substitutes sample or local-profile data.
 import { selectRuns } from './runRepository.js'
+import { createDurableInvestigations } from './durableInvestigations.js'
 
 const BASE = '/api/v1/projects'
 // The signed-in user's only project, as the read API names it.
@@ -167,8 +168,15 @@ export function createDurableAdapters(fetcher = fetch, { onUnauthorized } = {}) 
       }
     },
   }
+  const investigationRepository = createDurableInvestigations(fetcher, {
+    project: DURABLE_PROJECT, onUnauthorized,
+    async readRun(runId, signal) {
+      const body = await readTraceBody(runId, signal)
+      return { run: runView(body.run), spanNames: new Map(body.spans.map(span => [span.span_id, span.name])) }
+    },
+  })
   return {
-    repository, traceRepository,
+    repository, traceRepository, investigationRepository,
     // One project per account. No create or rename: those functions are absent,
     // so the project pages never offer them.
     projectAdapter: { mode: 'durable', async listProjects({ signal } = {}) {
