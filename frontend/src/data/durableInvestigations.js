@@ -7,13 +7,12 @@
 // the session cookie; a 401 calls onUnauthorized and throws kind 'expired', like the
 // durable read adapter. Server error text is never shown: only messages chosen here
 // from the status, the failure code or the 429 reason.
+import { claimLabel, fieldLabel } from '../features/evidence/investigationLabels.js'
 
 const BASE = '/api/v1/projects'
 const ATTEMPTS = '/api/v1/investigations'
 const STATES = { pending: 'Pending', running: 'Running', completed: 'Completed', failed: 'Failed' }
 const PRIORITY = { HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
-const CLAIMS = { observed_failure: 'Observed failure', suspected_origin: 'Suspected origin', recovered_failure: 'Recovered failure', inconsistency: 'Inconsistency', completeness: 'Completeness' }
-const FIELDS = { status_code: 'Status', status_description: 'Status description', error_type: 'Error type', span_name: 'Span name', attempt: 'Attempt', retry_of_span_id: 'Retry of', attribute: 'Attribute', event: 'Event', input_payload: 'Input', output_payload: 'Output', error_payload: 'Error payload' }
 const PROVIDER_ERRORS = { timeout: 'it timed out', rate_limited: 'it is rate limited', unavailable: 'it is unavailable', auth: 'its credentials were refused', bad_response: 'it returned an unusable answer' }
 // A failed attempt, in plain words. The code and kind come from the server; the sentences are ours.
 const FAILURES = {
@@ -32,7 +31,6 @@ const REFUSALS = {
   user_daily_limit: limit => `You have used all ${limit ?? 'of your'} investigations for the last 24 hours. Try again later.`,
   global_daily_limit: () => 'The service has reached its investigation limit for the last 24 hours. Try again later.',
 }
-const FORCED = { turns: 'turn budget reached', tool_calls: 'tool call budget reached', wall_clock: 'time budget reached', input_tokens: 'input budget reached', end_turn: 'the model stopped without submitting', max_tokens: 'the model answer was cut off', malformed: 'the model answer was malformed' }
 const SNAPSHOT_LIMITATION = 'Grounding checked that every cited span, field and quote exists in the analyzed snapshot. It does not prove the explanation or a cause.'
 const LEDGER_LIMITATION = 'Grounding checked that every cited span, field and quote is in what the investigation read from this trace. It does not prove the explanation or a cause.'
 // The scripted provider abstains with this limitation. It describes the provider, not the trace, so it is shown apart.
@@ -41,31 +39,34 @@ const QUOTE_ONLY = 'Only the quoted text is returned. Open the span to read the 
 const NO_QUOTE = 'This citation has no quoted text: it points at a recorded field of the span. Open the span to read it.'
 
 const sentence = text => text.charAt(0).toUpperCase() + text.slice(1).replaceAll('_', ' ')
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+const PROVIDERS = { bedrock: 'Bedrock', anthropic: 'Anthropic' }
 
 export function providerLabel(provider) {
   if (!provider) return 'Unknown provider'
   if (provider.kind === 'scripted') return 'Scripted stub · no model called'
-  const name = provider.kind === 'bedrock' ? 'Bedrock' : provider.name
-  return [name, provider.model_id, provider.region].filter(Boolean).join(' · ')
+  return [PROVIDERS[provider.kind] || provider.name, provider.model_id, provider.region].filter(Boolean).join(' · ')
 }
 const providerView = provider => ({ kind: provider.kind, label: providerLabel(provider) })
 
-// What limits a finished attempt, as one text ('' when there is nothing to say).
-function limitationsText(attempt, grounded) {
-  if (attempt.status !== 'completed') return ''
-  const given = attempt.limitations.filter(text => text !== SCRIPTED_NOTE).join(' ')
-  if (given) return given
-  if (attempt.outcome === 'findings') return grounded
-  return attempt.outcome === 'no_issue_found' ? 'This does not establish that the run is correct.' : ''
+// What limits a finished attempt, one text per entry.
+function limitationList(attempt) {
+  if (attempt.status !== 'completed') return []
+  const given = attempt.limitations.filter(text => text !== SCRIPTED_NOTE)
+  return !given.length && attempt.outcome === 'no_issue_found' ? ['This does not establish that the run is correct.'] : given
 }
 
-// "3 turns · 2 tool calls · forced submit: no"; null for an attempt without a tool loop.
-export function countersLabel(attempt) {
+// What the tool loop spent; null for an attempt without one.
+function effortView(attempt) {
   if (attempt.mode !== 'bounded_read_only') return null
-  const forced = attempt.forced_submit ? `yes${FORCED[attempt.forced_reason] ? ` (${FORCED[attempt.forced_reason]})` : ''}` : 'no'
-  return `${plural(attempt.turns ?? 0, 'turn')} · ${plural(attempt.tool_calls ?? 0, 'tool call')} · forced submit: ${forced}`
+  const counts = [attempt.input_tokens, attempt.output_tokens, attempt.cache_read_tokens, attempt.cache_write_tokens]
+  return {
+    turns: attempt.turns ?? 0, toolCalls: attempt.tool_calls ?? 0,
+    tokens: counts.reduce((total, count) => total + (count || 0), 0),
+    forcedReason: attempt.forced_submit ? attempt.forced_reason || 'unknown' : null,
+  }
 }
+// Unix ns string -> ms, or null.
+const millis = ns => /^\d{1,20}$/.test(ns ?? '') ? Number(BigInt(ns) / 1000000n) : null
 
 function citationView(evidence, index, spanNames, findingId) {
   // The single-call path returns the analyzed value; the agent path returns the quote only.
@@ -74,8 +75,10 @@ function citationView(evidence, index, spanNames, findingId) {
   const start = typeof value === 'string' && quote != null ? value.indexOf(quote) : -1
   const detail = evidence.key ? ` · ${evidence.key}` : evidence.event_index != null ? ` · ${evidence.event_index}` : ''
   return {
-    id: `${findingId}-e${index + 1}`, label: `${FIELDS[evidence.field] || evidence.field}${detail}`,
+    id: `${findingId}-e${index + 1}`, label: `${fieldLabel(evidence.field)}${detail}`,
     title: evidence.span_name || spanNames.get(evidence.span_id) || `Span ${evidence.span_id}`, kind: 'Span', field: evidence.field + detail,
+    // What the trace inspector needs to show the cited place.
+    recordedField: evidence.field, key: evidence.key ?? undefined, text: typeof quote === 'string' ? quote : undefined,
     spanId: evidence.span_id, contentHash: evidence.content_hash ?? undefined,
     ...(start >= 0 ? { quote, range: { start, end: start + quote.length } } : {}),
   }
@@ -99,11 +102,14 @@ function attemptView(attempt, spanNames) {
   const provider = providerView(attempt.provider)
   const codes = [...new Set(attempt.rejected.map(entry => entry.code))]
   const fallback = agent ? LEDGER_LIMITATION : SNAPSHOT_LIMITATION
+  const limits = limitationList(attempt)
   const view = {
     id: attempt.attempt_id, label: `Latest attempt · ${provider.label}`, state: STATES[attempt.status] || 'Unknown', provider, snapshotId,
-    outcome: attempt.outcome, counters: countersLabel(attempt), hasSteps: agent,
+    outcome: attempt.outcome, effort: effortView(attempt), hasSteps: agent, latencyMs: attempt.latency_ms ?? null, finishedAt: attempt.finished_at, createdMs: millis(attempt.created_at),
+    rejected: attempt.rejected.map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })), adjusted: (attempt.adjustments || []).map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })),
+    groundingNote: fallback, limitationList: limits,
     referenceState: attempt.status === 'completed' ? `Grounded: ${attempt.findings.length} kept, ${attempt.rejected.length} rejected${codes.length ? ` (${codes.join(', ')})` : ''}` : 'Not grounded',
-    limitations: limitationsText(attempt, fallback), providerNote: provider.kind === 'scripted' ? SCRIPTED_NOTE : null,
+    limitations: limits.join(' ') || (attempt.outcome === 'findings' ? fallback : ''), providerNote: provider.kind === 'scripted' ? SCRIPTED_NOTE : null,
     findings: [], sources: {},
   }
   if (attempt.status === 'failed') {
@@ -116,39 +122,16 @@ function attemptView(attempt, spanNames) {
     finding.evidence.forEach((evidence, j) => { view.sources[citations[j].id] = sourceView(evidence, snapshotId) })
     const suspect = finding.suspicious_span_id ? finding.suspicious_span_name || spanNames.get(finding.suspicious_span_id) || finding.suspicious_span_id : 'No single span'
     return {
-      id, title: `${CLAIMS[finding.claim_type] || sentence(finding.claim_type)} · ${suspect}`, category: sentence(finding.category),
+      id, title: `${claimLabel(finding.claim_type)} · ${suspect}`, claimType: finding.claim_type, spanId: finding.suspicious_span_id || null, spanName: suspect, category: sentence(finding.category),
       priority: PRIORITY[finding.priority] || finding.priority, explanation: finding.explanation,
-      limitation: finding.limitations.join(' ') || fallback, citations,
+      limitation: finding.limitations.join(' ') || fallback, limitations: finding.limitations, citations,
+      relations: (finding.relations || []).map(item => ({ kind: item.kind, from: item.from_span_id, to: item.to_span_id })),
     }
   })
   return view
 }
 
-// One argument as the model sent it, short enough for a row: lists joined, long text cut.
-function argText(value) {
-  const text = Array.isArray(value) ? value.join(',') : typeof value === 'object' ? JSON.stringify(value) : String(value)
-  return text.length > 40 ? `${text.slice(0, 39)}…` : text
-}
-// The span comes first: the server stores arguments as jsonb, which does not keep the model's key order.
-export function shortArgs(args) {
-  if (!args) return ''
-  const entries = Object.entries(args).filter(([, value]) => value != null)
-  entries.sort(([a], [b]) => (b === 'span_id') - (a === 'span_id'))
-  return entries.map(([key, value]) => `${key}=${argText(value)}`).join(' ')
-}
-export function sizeLabel(chars) {
-  if (!Number.isFinite(chars)) return null
-  return chars < 1000 ? `${chars} chars` : `${(chars / 1000).toFixed(1)}k chars`
-}
-function stepView(step) {
-  const model = step.kind === 'model_turn'
-  return {
-    no: step.step_no, kind: step.kind, title: model ? 'Model turn' : step.tool, tool: model ? null : step.tool,
-    detail: model ? (step.stop_reason ? `stop reason: ${step.stop_reason}` : '') : shortArgs(step.args),
-    fullArgs: !model && step.args ? JSON.stringify(step.args) : null,
-    size: sizeLabel(step.result_chars), isError: !!step.is_error, latencyMs: step.latency_ms,
-  }
-}
+const stepView = step => ({ no: step.step_no, kind: step.kind, tool: step.tool, args: step.args, isError: !!step.is_error })
 
 export function createDurableInvestigations(fetcher, { readRun, project, onUnauthorized }) {
   const attempts = new Map()  // attempt id -> view, for readSource

@@ -46,7 +46,7 @@ describe('Milestone 3.1 repairs', () => {
     } }
     const user = userEvent.setup(); render(<App investigationRepository={repository}/> )
     await screen.findByRole('tree', { name: 'Execution spans' })
-    await user.click(screen.getByLabelText('Investigation details'))
+    await user.click(await screen.findByRole('button', { name: 'Investigation · Failed' }))
     await user.click(await screen.findByRole('link', { name: /View earlier findings.*Attempt 1/ }))
     await screen.findByRole('heading', { name: 'Retrieved policy differs from the authoritative source' })
     expect(screen.getByLabelText('Investigation attempt').value).toBe('analysis-1042-1')

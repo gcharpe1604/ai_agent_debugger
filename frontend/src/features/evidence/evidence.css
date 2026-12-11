@@ -1,14 +1,3 @@
-.investigation-control { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); white-space: nowrap; }
-.investigation-link { color: var(--color-accent); font-weight: 600; }
-.investigation-provider { color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-control); padding: 1px var(--space-2); }
-.investigation-control [role="alert"] { margin: 0; white-space: normal; }
-.investigation-details > summary { color: var(--color-text-secondary); }
-.investigation-popover { white-space: normal; overflow-wrap: anywhere; }
-.investigation-popover h2 { font-size: var(--text-base); font-weight: 600; }
-.investigation-popover p.muted { color: var(--color-muted); }
-.investigation-findings { list-style: none; margin: var(--space-2) 0 0; padding: 0; font-size: var(--text-sm); }
-.investigation-findings li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) 0; }
-.investigation-findings a { color: var(--color-accent); font-weight: 600; min-width: 0; }
 .evidence-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .evidence-attempt { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-height: 32px; margin: 0 var(--space-4) var(--space-2); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-2); font-size: var(--text-xs); line-height: var(--leading); color: var(--color-text-secondary); }
 .evidence-attempt label { display: flex; align-items: center; gap: var(--space-2); }
@@ -83,7 +72,6 @@
   .source-pane { min-height: 400px; }
   .evidence-reading { min-height: 220px; max-height: 480px; }
   .evidence-attempt-details > div { right: auto; left: 0; }
-  .trace-run-actions .investigation-control { white-space: normal; }
 }
 @media (max-width: 500px) {
   .evidence-attempt, .evidence-workspace { margin-inline: var(--space-2); }
@@ -99,14 +87,3 @@
   .source-assignment .trace-icon-button { min-width: 44px; }
   .source-context > summary, .source-cited > button, .source-footer a { min-height: 44px; display: inline-flex; align-items: center; }
 }
-.trace-popover.investigation-popover:has(.investigation-steps) { width: 420px; max-width: 90vw; white-space: normal; }
-.investigation-counters { font-variant-numeric: tabular-nums; }
-.investigation-steps { margin-top: var(--space-3); border-top: 1px solid var(--color-border); padding-top: var(--space-2); font-size: var(--text-xs); }
-.investigation-steps > summary { cursor: pointer; font-weight: 600; }
-.investigation-steps ol { list-style: decimal; margin: var(--space-2) 0 0; padding-left: var(--space-5); }
-.investigation-step { padding: var(--space-1) 0; border-bottom: 1px solid var(--color-border); }
-.investigation-step:last-child { border-bottom: 0; }
-.investigation-step-head { display: flex; justify-content: space-between; gap: var(--space-3); }
-.investigation-step-facts { color: var(--color-text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.investigation-step-args { display: block; color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.investigation-step.is-error .investigation-step-facts { color: var(--color-danger); }
