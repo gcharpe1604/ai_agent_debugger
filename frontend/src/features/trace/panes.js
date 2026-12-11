@@ -1,6 +1,7 @@
 import { INSPECTOR_MIN_WIDTH, TREE_MIN_WIDTH } from './treeColumns.js'
 
 const DIVIDER = 1
+const INVESTIGATION_WIDTH = 480  // its default, where that much fits
 const MIN = INSPECTOR_MIN_WIDTH
 const clamp = (value, max) => Math.max(MIN, Math.min(max, value))
 
@@ -16,13 +17,12 @@ export function paneLayout({ width, inspector, investigation, front, inspectorWi
   const count = Number(shown.inspector) + Number(shown.investigation)
   const mode = !count ? 'explore' : single ? 'single' : 'split'
   if (single) return { mode, single, shown, inspector: width, investigation: width, max: { inspector: width, investigation: width }, tree: width }
-  const wanted = Math.round(width * 0.42)
   const alone = Math.floor(room - DIVIDER)  // the most one side pane can take
   const free = Math.floor(room - 2 * DIVIDER)  // the most two can take together
   const investigationMax = three ? free - MIN : alone
-  const investigationPx = clamp(investigationWidth ?? Math.min(440, wanted), investigationMax)
+  const investigationPx = clamp(investigationWidth ?? INVESTIGATION_WIDTH, investigationMax)
   const inspectorMax = three ? free - investigationPx : alone
-  const inspectorPx = clamp(inspectorWidth ?? Math.min(560, wanted), inspectorMax)
+  const inspectorPx = clamp(inspectorWidth ?? Math.min(560, Math.round(width * 0.42)), inspectorMax)
   const tree = width - (shown.inspector ? inspectorPx + DIVIDER : 0) - (shown.investigation ? investigationPx + DIVIDER : 0)
   return { mode, single, shown, inspector: inspectorPx, investigation: investigationPx, max: { inspector: inspectorMax, investigation: investigationMax }, tree }
 }

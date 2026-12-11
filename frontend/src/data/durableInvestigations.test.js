@@ -130,19 +130,19 @@ describe('durable investigation adapter', () => {
     await expect(broken.investigationRepository.readSteps({ ...args, attemptId: ID })).rejects.toThrow('The step list could not be read. Retry.')
   })
 
-  it('carries what the panel shows: claim, span, relations, limits, adjustments, time and tokens', async () => {
+  it('carries what the panel shows: claim, span, limits, adjustments, time and tokens', async () => {
     const body = agentAttempt({
       provider: { kind: 'anthropic', name: 'anthropic', model_id: 'claude-x', region: null }, limitations: ['Payloads were not captured.'], adjustments: [{ candidate_index: 0, code: 'relation_dropped' }],
       input_tokens: 1000, output_tokens: 200, cache_read_tokens: 3000, cache_write_tokens: null, latency_ms: 8120, created_at: START, finished_at: '1792584009000000000', forced_submit: true, forced_reason: 'turns',
     })
-    body.findings[0] = { ...body.findings[0], limitations: ['Only one attempt was read.'], relations: [{ kind: 'parent_of', from_span_id: ROOT, to_span_id: TOOL }] }
+    body.findings[0] = { ...body.findings[0], limitations: ['Only one attempt was read.'] }
     const { investigationRepository } = await connected(fetcher({ latest: ok(body) }))
     const [latest] = (await investigationRepository.readInvestigation(args)).attempts
     expect(latest).toMatchObject({
       provider: { label: 'Anthropic · claude-x' }, effort: { tokens: 4200, forcedReason: 'turns' }, latencyMs: 8120, finishedAt: '1792584009000000000', createdMs: Number(START) / 1e6,
       limitationList: ['Payloads were not captured.'], adjusted: [{ claim: 1, code: 'relation_dropped' }],
     })
-    expect(latest.findings[0]).toMatchObject({ claimType: 'observed_failure', spanId: TOOL, spanName: 'LocalTools.invoke', limitations: ['Only one attempt was read.'], relations: [{ kind: 'parent_of', from: ROOT, to: TOOL }] })
+    expect(latest.findings[0]).toMatchObject({ claimType: 'observed_failure', spanId: TOOL, spanName: 'LocalTools.invoke', limitations: ['Only one attempt was read.'] })
     expect(latest.findings[0].citations[1]).toMatchObject({ recordedField: 'input_payload', text: '"quantity":0', spanId: TOOL })
   })
 })

@@ -92,7 +92,7 @@ function citationView(evidence, index, { spanNames, versions }, findingId) {
     id: `${findingId}-e${index + 1}`, label: `${fieldLabel(evidence.field)}${detail}`,
     title: evidence.span_name || spanNames.get(evidence.span_id) || `Span ${evidence.span_id}`, kind: 'Span', field: evidence.field + detail,
     // What the trace inspector needs to show the cited place.
-    recordedField: evidence.field, key: evidence.key ?? undefined, text: typeof quote === 'string' ? quote : undefined,
+    recordedField: evidence.field, key: evidence.key ?? undefined, eventIndex: evidence.event_index ?? undefined, text: typeof quote === 'string' ? quote : undefined,
     value: typeof quote === 'string' ? quote : recordedValue(evidence, versions),
     spanId: evidence.span_id, contentHash: evidence.content_hash ?? undefined,
     ...(start >= 0 ? { quote, range: { start, end: start + quote.length } } : {}),
@@ -141,7 +141,6 @@ function attemptView(attempt, trace) {
       id, title: `${claimLabel(finding.claim_type)} · ${suspect}`, claimType: finding.claim_type, spanId: finding.suspicious_span_id || null, spanName: suspect, category: sentence(finding.category),
       priority: PRIORITY[finding.priority] || finding.priority, explanation: finding.explanation,
       limitation: finding.limitations.join(' ') || fallback, limitations: finding.limitations, citations,
-      relations: (finding.relations || []).map(item => ({ kind: item.kind, from: item.from_span_id, to: item.to_span_id })),
     }
   })
   return view

@@ -17,13 +17,16 @@ export function findQuote(text, quote) {
   return null
 }
 
+// How long a cited place stays highlighted.
+export const CITE_MS = 4000
+
 // Inspector state that shows a cited field: its tab, and its payload as Raw text so the quote can be marked.
 const payloads = { input_payload: ['input', 'Content'], output_payload: ['output', 'Content'], error_payload: ['error', 'Errors'] }
 export function citedView(cite, span, ui) {
   const [slot, tab] = payloads[cite.field] || []
   if (slot) return { tab, ...(cite.quote ? { formats: { ...ui.formats, [slot]: 'JSON' } } : {}) }
   if (cite.field === 'event') return { tab: 'Events' }
-  if (cite.field === 'attribute') return { tab: 'Attributes', rawAttributes: true, attributeSearch: cite.key || '' }
+  if (cite.field === 'attribute') return { tab: 'Attributes', rawAttributes: true, attributeSearch: '' }
   // The Errors tab exists only on a span with an error; Metadata lists the status too.
   if (['status_code', 'status_description', 'error_type'].includes(cite.field)) return { tab: span?.status === 'ERROR' ? 'Errors' : 'Attributes' }
   return { tab: 'Attributes' }

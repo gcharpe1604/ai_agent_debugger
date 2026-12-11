@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Icon from '../../components/Icon.jsx'
 import StatusLabel from '../../components/StatusLabel.jsx'
 import { useSpanRead } from './useTraceRead.js'
@@ -13,6 +13,7 @@ import Payload from './Payload.jsx'
 import JsonView from './JsonView.jsx'
 import { captureLabels, hasCapturedValue } from './capture.js'
 import { breadcrumb, inspectorTabs, spanErrorCount } from './inspectorModel.js'
+import { CITE_MS } from './quote.js'
 
 // Internal tab keys stay stable (URL/cache state); labels follow developer vocabulary.
 const tabLabels = { Content: 'Input / Output', Attributes: 'Metadata', Events: 'Events', Errors: 'Errors' }
@@ -28,32 +29,48 @@ const metadataFields = [
   ['resource.service.name', 'Service'],
 ]
 
+// What marks the place of a cited field (`data-cited`), and the quote to highlight in it. When the quote is
+// not in the displayed text, or there is none, the whole marked place is highlighted.
+const cited = (cite, field) => cite?.field === field || undefined
+const quoteIn = (cite, field) => cite?.field === field ? cite.quote : undefined
+
+// The recorded status message and error type, where there is one.
+function ErrorFacts({ data, cite, always = false }) {
+  return <>
+    {(data.statusDescription || (always && data.statusDescription !== undefined)) && <div><dt>Status description</dt><dd data-cited={cited(cite, 'status_description')}>{data.statusDescription ? <span><Marked text={data.statusDescription} quote={quoteIn(cite, 'status_description')}/></span> : <span className="secondary">Not recorded</span>}</dd></div>}
+    {data.recordedErrorType && <div><dt>Error type</dt><dd data-cited={cited(cite, 'error_type')}>{data.recordedErrorType}</dd></div>}
+  </>
+}
+
 function SpanMetadata({ span, data, ui, patch, copy, cite }) {
   const attributes = data.attributes || {}
-  const idRow = (label, value) => value ? <div><dt>{label}</dt><dd><code>{value}</code><button className="trace-icon-button" aria-label={`Copy ${label.toLowerCase()}`} title={`Copy ${label.toLowerCase()}`} onClick={() => copy(value)}><Icon name="copy"/></button></dd></div> : null
+  const retryOf = data.retryOfId ?? data.retryOf?.id
+  const idRow = (label, value, field) => value ? <div><dt>{label}</dt><dd data-cited={field && cited(cite, field)}><code>{value}</code><button className="trace-icon-button" aria-label={`Copy ${label.toLowerCase()}`} title={`Copy ${label.toLowerCase()}`} onClick={() => copy(value)}><Icon name="copy"/></button></dd></div> : null
   const started = attributes['otel.start_time_unix_nano'], ended = attributes['otel.end_time_unix_nano']
   const facts = metadataFields.flatMap(([key, label]) => {
     const value = attributes[key]
-    return ['string', 'number', 'boolean'].includes(typeof value) && value !== '' ? [[label, String(value)]] : []
+    return ['string', 'number', 'boolean'].includes(typeof value) && value !== '' ? [[label, String(value), key]] : []
   })
   const raw = Object.entries(attributes).filter(([key, value]) => value !== undefined && (key + ' ' + JSON.stringify(value)).toLowerCase().includes(ui.attributeSearch.toLowerCase()))
   return <div className="inspector-tab-content">
     <dl className="span-metadata">
-      <div><dt>Operation</dt><dd>{span.name}</dd></div>
+      <div><dt>Operation</dt><dd data-cited={cited(cite, 'span_name')}>{span.name}</dd></div>
       <div><dt>Type</dt><dd>{typeLabel(span.type)}</dd></div>
-      <div><dt>Status</dt><dd>{statusText(span.status)}</dd></div>
+      <div><dt>Status</dt><dd data-cited={cited(cite, 'status_code')}>{statusText(span.status)}</dd></div>
+      <ErrorFacts data={data} cite={cite}/>
       <div><dt>Duration</dt><dd className="tabular" title={exactDuration(span.duration)}>{durationText(span.duration)}</dd></div>
       {typeof started === 'string' && <div><dt>Started</dt><dd><Timestamp value={started}/></dd></div>}
       {typeof ended === 'string' && <div><dt>Ended</dt><dd><Timestamp value={ended}/></dd></div>}
-      {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      {facts.map(([label, value, key]) => <div key={label}><dt>{label}</dt><dd data-cited={key === 'debugger.attempt' ? cited(cite, 'attempt') : undefined}>{value}</dd></div>)}
       {idRow('Span ID', span.id)}
       {idRow('Parent span ID', span.recordedParentId === undefined ? span.parentId : span.recordedParentId)}
+      {idRow('Retry of', retryOf, 'retry_of_span_id')}
       {idRow('Trace ID', attributes['otel.trace_id'])}
     </dl>
     <details className="raw-attributes" open={ui.rawAttributes || undefined} onToggle={event => { if (event.currentTarget.open !== !!ui.rawAttributes) patch({ rawAttributes: event.currentTarget.open }) }}>
       <summary>All recorded attributes <span className="secondary">({Object.keys(attributes).length})</span></summary>
       <label className="attribute-search">Filter attributes<input type="search" value={ui.attributeSearch} onChange={event => patch({ attributeSearch: event.target.value })}/></label>
-      <table className="span-attributes"><tbody>{raw.map(([key, value]) => <tr key={key}><th scope="row">{key}</th><td><code><Marked text={typeof value === 'string' ? value : JSON.stringify(value)} quote={cite?.field === 'attribute' && cite.key === key ? cite.quote : undefined}/></code></td></tr>)}</tbody></table>
+      <table className="span-attributes"><tbody>{raw.map(([key, value]) => <tr key={key}><th scope="row">{key}</th><td data-cited={cite?.key === key ? cited(cite, 'attribute') : undefined}><code><Marked text={typeof value === 'string' ? value : JSON.stringify(value)} quote={cite?.key === key ? quoteIn(cite, 'attribute') : undefined}/></code></td></tr>)}</tbody></table>
       {!raw.length && <p>No matching captured attributes.</p>}
     </details>
   </div>
@@ -105,7 +122,7 @@ function SpanContent({ data, span, ui, patch, jump, cite }) {
       <strong>Input and output not captured</strong>
       {disabledReasons.map(reason => <p key={reason}>{reason}</p>)}
       <p>Name, type, status and timing are recorded; see Metadata.{data.source === 'durable' ? '' : ' Input/output capture with redaction is planned for durable ingestion.'}</p>
-    </div> : <div className="payload-layout">{payloads.map(payload => <Payload key={payload.slot} {...payload} quote={cite?.field === `${payload.slot}_payload` ? cite.quote : undefined} format={ui.formats?.[payload.slot] || 'Readable'} onFormat={format => patch({ formats: { ...ui.formats, [payload.slot]: format } })}/>)}</div>}
+    </div> : <div className="payload-layout">{payloads.map(payload => <Payload key={payload.slot} {...payload} quote={quoteIn(cite, `${payload.slot}_payload`)} cited={cited(cite, `${payload.slot}_payload`)} format={ui.formats?.[payload.slot] || 'Readable'} onFormat={format => patch({ formats: { ...ui.formats, [payload.slot]: format } })}/>)}</div>}
   </>
 }
 
@@ -118,12 +135,12 @@ function SpanErrors({ data, span, ui, patch, cite }) {
   const readable = hasCapturedValue(data.errorPayload, data.errorCapture)
   return <div className="inspector-tab-content span-errors">
     <dl className="span-metadata">
-      <div><dt>Status</dt><dd>{statusText(status)}</dd></div>
-      {data.statusDescription !== undefined && <div><dt>Status description</dt><dd>{data.statusDescription ? <span><Marked text={data.statusDescription} quote={cite?.field === 'status_description' ? cite.quote : undefined}/></span> : <span className="secondary">Not recorded</span>}</dd></div>}
+      <div><dt>Status</dt><dd data-cited={cited(cite, 'status_code')}>{statusText(status)}</dd></div>
+      <ErrorFacts data={data} cite={cite} always/>
     </dl>
     {readable
-      ? <Payload label="Error payload" slot="error" quote={cite?.field === 'error_payload' ? cite.quote : undefined} value={data.errorPayload} capture={data.errorCapture} format={ui.formats?.error || 'Readable'} onFormat={format => patch({ formats: { ...ui.formats, error: format } })}/>
-      : <section className="payload-section" data-payload="error" aria-label="Error payload">
+      ? <Payload label="Error payload" slot="error" quote={quoteIn(cite, 'error_payload')} cited={cited(cite, 'error_payload')} value={data.errorPayload} capture={data.errorCapture} format={ui.formats?.error || 'Readable'} onFormat={format => patch({ formats: { ...ui.formats, error: format } })}/>
+      : <section className="payload-section" data-payload="error" data-cited={cited(cite, 'error_payload')} aria-label="Error payload">
         <div className="payload-heading"><h3>Error payload</h3>{data.errorCapture?.state && <span className="payload-state" data-state={data.errorCapture.state}>{captureLabels[data.errorCapture.state] || 'Capture state unknown'}</span>}</div>
         <p className="payload-unavailable">No error payload recorded.</p>
         {data.errorCapture?.reason && <p className="capture-reason">{data.errorCapture.reason}</p>}
@@ -161,7 +178,7 @@ function SpanDetails({ span, data, copy }) {
 export default function SpanInspector({ repository, projectId, runId, span, path = [], ui, patch, dispatch, backLabel, close, jump, inspectorRef }) {
   const { data, busy, error, retry } = useSpanRead(repository, projectId, runId, span.id)
   const body = useRef(null)
-  // What an investigation finding cites on this span: { field, key, quote }.
+  // What an investigation finding cites on this span, for a few seconds: { field, key, eventIndex, quote }.
   const cite = ui.cite?.spanId === span.id ? ui.cite : null
   const [copyNotice, setCopyNotice] = useState('')
   const errors = spanErrorCount(span, data)
@@ -171,6 +188,18 @@ export default function SpanInspector({ repository, projectId, runId, span, path
   const readingPosition = ui.reading[readingKey] || 0
   const startTime = data?.attributes?.['otel.start_time_unix_nano']
   useLayoutEffect(() => { if (body.current && data) body.current.scrollTop = readingPosition }, [span.id, tab, data, readingPosition])
+  // Scrolls the cited place to the middle of the panel, and drops the highlight after a while.
+  useEffect(() => {
+    if (!cite || busy) return
+    const panel = body.current
+    const place = panel?.querySelector('.cited-quote') || panel?.querySelector('[data-cited]')
+    if (place) {
+      const at = place.getBoundingClientRect()
+      panel.scrollTop += at.top - panel.getBoundingClientRect().top - Math.max(8, (panel.clientHeight - at.height) / 2)
+    }
+    const timer = setTimeout(() => patch({ cite: null }), CITE_MS)
+    return () => clearTimeout(timer)
+  }, [cite, busy, patch])
   async function copy(value) {
     try { await navigator.clipboard.writeText(value); setCopyNotice('Span identifier copied') }
     catch { setCopyNotice(`Copy unavailable. Identifier: ${value}`) }
@@ -181,7 +210,7 @@ export default function SpanInspector({ repository, projectId, runId, span, path
     if (!data) return null
     if (tab === 'Content') return <SpanContent data={data} span={span} ui={ui} patch={patch} jump={jump} cite={cite}/>
     if (tab === 'Attributes') return <SpanMetadata span={span} data={data} ui={ui} patch={patch} copy={copy} cite={cite}/>
-    if (tab === 'Events') return <div className="inspector-tab-content">{data.events === undefined ? <p>Events unavailable in this capture.</p> : !data.events.length ? <p>No recorded events.</p> : data.events.map((event, index) => <section className="recorded-event" key={index}><h3>{event.name}</h3><p className="secondary">{Number.isFinite(event.atMs) ? `Recorded offset ${durationText(event.atMs)}` : 'Time not recorded'}</p><JsonView value={event.attributes || {}}/></section>)}</div>
+    if (tab === 'Events') return <div className="inspector-tab-content">{data.events === undefined ? <p>Events unavailable in this capture.</p> : !data.events.length ? <p>No recorded events.</p> : data.events.map((event, index) => { const eventCite = cite?.eventIndex === index ? cite : null; return <section className="recorded-event" key={index} data-cited={cited(eventCite, 'event')}><h3><Marked text={event.name} quote={quoteIn(eventCite, 'event')}/></h3><p className="secondary">{Number.isFinite(event.atMs) ? `Recorded offset ${durationText(event.atMs)}` : 'Time not recorded'}</p><JsonView value={event.attributes || {}} quote={quoteIn(eventCite, 'event')}/></section> })}</div>
     return <SpanErrors data={data} span={span} ui={ui} patch={patch} cite={cite}/>
   }
   return <section id="span-inspector" className="span-inspector" role="region" aria-label="Span inspector" aria-describedby="span-title" tabIndex="-1" ref={inspectorRef}>

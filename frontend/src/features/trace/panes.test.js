@@ -10,7 +10,12 @@ describe('trace panes', () => {
   })
   it('shows one side pane beside the tree, as before, when one is open', () => {
     expect(layout(1200, { inspector: true })).toMatchObject({ mode: 'split', inspector: 504, max: { inspector: 779 }, tree: 695 })
-    expect(layout(1200, { investigation: true })).toMatchObject({ mode: 'split', investigation: 440, tree: 759 })
+    expect(layout(1200, { investigation: true })).toMatchObject({ mode: 'split', investigation: 480, tree: 719 })
+  })
+  it('opens the investigation panel at 480, or at what fits beside the tree', () => {
+    expect([901, 900, 784].map(width => layout(width, { investigation: true }).investigation)).toEqual([480, 479, 363])
+    expect(layout(1262, both)).toMatchObject({ investigation: 480, inspector: 360, tree: 420 })
+    expect(layout(1200, both).investigation).toBe(418)
   })
   it('shows all three when the tree and both panes have their minimum', () => {
     const wide = layout(1200, both)

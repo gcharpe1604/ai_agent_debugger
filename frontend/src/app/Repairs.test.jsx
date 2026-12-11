@@ -38,16 +38,13 @@ describe('Milestone 3.1 repairs', () => {
     expect(await screen.findByRole('heading', { name: `Investigation ${state.toLowerCase()}` })).toBeTruthy()
     expect(screen.queryByText('No grounded findings returned')).toBeNull()
   })
-  it('keeps earlier findings reachable from a newer failed investigation and labels the earlier attempt', async () => {
-    window.history.replaceState(null, '', '/#/projects/agent-examples/runs/R-1042')
+  it('an old evidence link still opens an earlier attempt under a newer failed one', async () => {
+    window.history.replaceState(null, '', '/#/projects/agent-examples/runs/R-1042/evidence?evidenceAttempt=analysis-1042-1')
     const repository = { ...investigationRepository, readInvestigation: async args => {
       const data = await investigationRepository.readInvestigation(args)
       return { ...data, state: 'Failed', attempts: [{ ...data.attempts[0], id: 'analysis-1042-2', label: 'Attempt 2', state: 'Failed', findings: [], error: 'Investigation failed safely' }, ...data.attempts] }
     } }
-    const user = userEvent.setup(); render(<App investigationRepository={repository}/> )
-    await screen.findByRole('tree', { name: 'Execution spans' })
-    await user.click(await screen.findByRole('button', { name: 'Investigation · Failed' }))
-    await user.click(await screen.findByRole('link', { name: /View earlier findings.*Attempt 1/ }))
+    render(<App investigationRepository={repository}/> )
     await screen.findByRole('heading', { name: 'Retrieved policy differs from the authoritative source' })
     expect(screen.getByLabelText('Investigation attempt').value).toBe('analysis-1042-1')
     expect(screen.getByLabelText('Investigation attempt').textContent).toContain('Attempt 2 · Failed')
