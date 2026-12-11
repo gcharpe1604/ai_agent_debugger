@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .prompts import INSTRUCTIONS_V4
+from .prompts import INSTRUCTIONS_V5
 from .provider import (
     AUTO,
     TRANSIENT_KINDS,
@@ -168,7 +168,7 @@ class _Run:
         return response
 
     def _call(self, tool_choice: ToolChoice, max_tokens: int) -> StepResponse:
-        return self.provider.step(INSTRUCTIONS_V4, self.messages, LOOP_TOOLS, tool_choice, max_tokens)
+        return self.provider.step(INSTRUCTIONS_V5, self.messages, LOOP_TOOLS, tool_choice, max_tokens)
 
     def result(self, final_args: dict | None = None, failure: FailureCode | None = None, kind: str | None = None) -> LoopResult:
         return LoopResult(
@@ -191,7 +191,7 @@ class _Run:
             return "tool_calls"
         if self.clock() > deadline - self.budgets.submit_reserve_s:
             return "wall_clock"
-        if estimate_input_tokens(INSTRUCTIONS_V4, LOOP_TOOLS, self.messages) > self.budgets.max_input_tokens:
+        if estimate_input_tokens(INSTRUCTIONS_V5, LOOP_TOOLS, self.messages) > self.budgets.max_input_tokens:
             return "input_tokens"
         return None
 

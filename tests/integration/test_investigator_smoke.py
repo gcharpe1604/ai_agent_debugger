@@ -14,7 +14,7 @@ import investigator_smoke
 from botocore.exceptions import ClientError, NoCredentialsError, ReadTimeoutError
 
 from agent_debugger_api.investigator.bedrock_converse import DEFAULT_MODEL_ID
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V4
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V5
 
 SECRET = "ABSKsynthetic-bedrock-key-0123456789"
 ENV = {"AWS_REGION": "us-west-2", "AWS_BEARER_TOKEN_BEDROCK": SECRET}
@@ -22,6 +22,7 @@ USAGE = {"inputTokens": 1200, "outputTokens": 40, "totalTokens": 5240, "cacheRea
 ABSTAIN = {"schema_version": 1, "verdict": "no_issue_found", "findings": [], "limitations": []}
 EXPLANATION = "The reserve call recorded an error status."
 RESERVE = "245921dc723714b4"  # the failed tool call in scripts/fixtures/tool_03_trace.json
+TASK_AGENT = "1c10daa6553ce631"  # parent of both
 PLAN = "3d041f47552544ad"  # controlled.plan, OK
 QUOTE = "ToolError during LocalTools"  # in RESERVE's error payload
 
@@ -110,6 +111,25 @@ class FixtureTests(unittest.TestCase):
         self.assertIn('"quantity":0', failed[0].input_payload)
 
 
+    def test_the_tool_07_fixture_is_a_failed_call_and_its_successful_retry(self):
+        records = investigator_smoke.load_fixture(investigator_smoke.FIXTURES["TOOL-07"])
+        self.assertEqual(len({record.trace_id for record in records}), 1)
+        (failed,) = [record for record in records if record.status_code == "ERROR"]
+        (retry,) = [record for record in records if record.retry_of_span_id is not None]
+        self.assertEqual((retry.retry_of_span_id, retry.status_code.value), (failed.span_id, "OK"))
+
+    def test_scenario_picks_the_trace(self):
+        def submit_the_recovered(kwargs):
+            (row,) = [r for r in results(kwargs)["t1"]["rows"]]
+            response = submit_the_failure(kwargs)
+            self.assertEqual(row["span_name"], "LocalTools.invoke \u00b7 pay \u00b7 attempt 1")
+            return response
+
+        code, out, _, _ = run(["--only", "agent", "--scenario", "TOOL-07", "--verbose"], answers=[WARM, LIST_ERRORS, read_the_failure, submit_the_recovered])
+        self.assertEqual(code, 0, out)
+        self.assertIn("-> kept claim_type=recovered_failure priority=LOW codes=['clamped_recovered_retry(kept)']", out)
+
+
 class BareCallTests(unittest.TestCase):
     def test_it_forces_a_strict_submit_findings_call_and_prints_stop_reason_usage_and_latency(self):
         code, out, client, make_client = run(["--only", "bare"], answers=[BARE])
@@ -187,7 +207,7 @@ class AgentRunTests(unittest.TestCase):
 
     def test_no_prompt_payload_finding_text_or_key_is_printed(self):
         _, out, _, _ = run(answers=[BARE, WARM, LIST_ERRORS, read_the_failure, submit_the_failure])
-        for text in (SECRET, "model text", EXPLANATION, "quantity", "reserve", INSTRUCTIONS_V4[:40]):
+        for text in (SECRET, "model text", EXPLANATION, "quantity", "reserve", INSTRUCTIONS_V5[:40]):
             self.assertNotIn(text, out)
 
     def test_a_rejected_candidate_is_printed_by_its_code(self):
@@ -210,7 +230,11 @@ class AgentRunTests(unittest.TestCase):
             finding["evidence"].append(
                 {"span_id": finding["suspicious_span_id"], "field": "error_payload", "content_hash": None, "key": None, "event_index": None, "quote": QUOTE}
             )
-            unseen = dict(finding, suspicious_span_id=PLAN, evidence=[dict(finding["evidence"][0], span_id=PLAN)], claim_type="suspected_origin", priority="MEDIUM")
+            finding["relations"] = [
+                {"kind": "parent_of", "from_span_id": TASK_AGENT, "to_span_id": RESERVE},
+                {"kind": "parent_of", "from_span_id": PLAN, "to_span_id": RESERVE},  # siblings
+            ]
+            unseen = dict(finding, relations=[], suspicious_span_id=PLAN, evidence=[dict(finding["evidence"][0], span_id=PLAN)], claim_type="suspected_origin", priority="MEDIUM")
             args["findings"].append(unseen)
             return response
 
@@ -221,7 +245,7 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(
             verbose[1],
             f"candidate 0: claim_type=observed_failure priority=HIGH suspicious_span_id={RESERVE} overview=yes tool=yes "
-            "-> kept priority=HIGH codes=[]",
+            "-> kept claim_type=observed_failure priority=HIGH codes=['relation_dropped(kept)']",
         )
         self.assertEqual(
             verbose[2],
@@ -231,12 +255,14 @@ class AgentRunTests(unittest.TestCase):
             verbose[3],
             f"  evidence 1: span_id={RESERVE} field=error_payload key=None event_index=None content_hash=None quote_len={len(QUOTE)} overview=yes tool=yes",
         )
+        self.assertEqual(verbose[4], f"  relation 0: type=parent_of from={TASK_AGENT} to={RESERVE} -> kept")
+        self.assertEqual(verbose[5], f"  relation 1: type=parent_of from={PLAN} to={RESERVE} -> dropped")
         self.assertEqual(
-            verbose[4],
+            verbose[6],
             f"candidate 1: claim_type=suspected_origin priority=MEDIUM suspicious_span_id={PLAN} overview=yes tool=no "
             "-> rejected codes=['unsupported_suspicion(rejected)']",
         )
-        self.assertEqual(len(verbose), 6)
+        self.assertEqual(len(verbose), 8)
         for text in (QUOTE, EXPLANATION, SECRET, "model text"):
             self.assertNotIn(text, out)
 
@@ -409,7 +435,7 @@ class AnthropicSmokeTests(unittest.TestCase):
         self.assertEqual(client.calls[1]["tool_choice"], {"type": "tool", "name": "submit_findings"})
         self.assertIn("agent: status=completed outcome=findings failure_code=None failure_detail=None", out)
         self.assertIn("agent: kept=[('observed_failure', 'HIGH')]", out)
-        for text in (A_SECRET, "model text", EXPLANATION, INSTRUCTIONS_V4[:40]):
+        for text in (A_SECRET, "model text", EXPLANATION, INSTRUCTIONS_V5[:40]):
             self.assertNotIn(text, out)
 
     def test_a_provider_failure_in_the_anthropic_run_exits_with_its_code(self):

@@ -145,7 +145,9 @@ class ToolDefTests(unittest.TestCase):
         self.assertEqual(tool.name, SUBMIT_FINDINGS)
         self.assertEqual(tool.name, "submit_findings")
         self.assertEqual(tool.input_schema, submit_findings_schema())
-        self.assertLess(len(tool.description), 1_200)
+        self.assertLess(len(tool.description), 1_700)
+        for kind in ("parent_of:", "retry_of:", "link:", "otherwise leave relations empty"):
+            self.assertIn(kind, tool.description)
 
 
 class ValidOutputTests(unittest.TestCase):

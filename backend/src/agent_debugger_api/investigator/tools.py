@@ -39,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr, ValidationErro
 
 from ..contracts import SpanRecord
 from .ledger import Ledger
+from .payload_text import readable_payload
 from .snapshot import HASH_PREFIX, READABLE_STATES
 from .trace_index import LIST_PAGE_SIZE, SEARCH_PAGE_SIZE, InvalidCursor, TraceIndex
 
@@ -119,7 +120,8 @@ TOOLS: tuple[ToolDef, ...] = (
             "List spans of the run in tree order, at most 50 per call. Use it to find spans by type, status "
             "or name when the overview does not show them, for example every failed tool call.\n"
             'Example: {"operation_type": "tool", "status": "ERROR", "name_contains": null, "cursor": null}\n'
-            "Result: rows (span_id, parent_span_id, operation_type, span_name, status, attempt, duration_ms), "
+            "Result: rows (span_id, parent_span_id, operation_type, span_name, status, attempt, retry_of_span_id, "
+            "duration_ms), "
             "total (spans matching the filters over all pages) and next_cursor (null on the last page). "
             "span_name in a row is the first 200 characters of the name. "
             "status is ERROR when any stored version of the span is ERROR. A row shows no payload; read "
@@ -145,7 +147,8 @@ TOOLS: tuple[ToolDef, ...] = (
             'Example: {"span_id": "00f067aa0ba902b7", "fields": ["status", "input", "error"], "offset": null}\n'
             "fields: status (status_code, status_description, error_type, attempt, retry_of_span_id), "
             "attributes, events (event_index, name, attributes), input, output, error (the three payloads). "
-            "Result: span_id, parent_span_id, operation_type, span_name, conflicted and versions. versions has "
+            "Result: span_id, parent_span_id, retry_of_span_id, operation_type, span_name, conflicted and "
+            "versions. versions has "
             "one entry unless the span is conflicted (stored more than once with different content); then "
             "each entry has a content_hash to cite. A payload is {state, untrusted_payload, full_length, "
             "offset, next_offset}: at most 3,000 characters starting at offset; call again with "
@@ -265,6 +268,7 @@ def _row(index: TraceIndex, span_id: str) -> dict:
         "span_name": row.name[:MAX_ROW_NAME_CHARS],
         "status": row.status.value,
         "attempt": record.attempt,
+        "retry_of_span_id": record.retry_of_span_id,
         "duration_ms": row.duration_ms,
     }
 
@@ -379,10 +383,10 @@ def _search_trace(ctx: ToolContext, args: _SearchTrace):
 
 
 def _readable(record: SpanRecord, kind: str) -> str | None:
-    """The stored payload text, or None when its state says there is none to read."""
+    """The payload text as shown to the model, or None when its state says there is none to read."""
     if getattr(record, f"{kind}_state") not in READABLE_STATES:
         return None
-    return getattr(record, f"{kind}_payload")
+    return readable_payload(getattr(record, f"{kind}_payload"))
 
 
 def _span_plans(payloads: bool, events: int, attributes: int, versions: int) -> Iterator[tuple[int, int, int, int]]:
@@ -486,6 +490,7 @@ def _get_span(ctx: ToolContext, args: _GetSpan):
             content = {
                 "span_id": span_id,
                 "parent_span_id": primary.parent_span_id,
+                "retry_of_span_id": primary.retry_of_span_id,
                 "operation_type": primary.operation_type,
                 "span_name": clip(primary.span_name),
                 "conflicted": conflicted,

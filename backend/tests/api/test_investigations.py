@@ -165,7 +165,7 @@ class PostAndPollTests(RouteCase):
         self.assertEqual((body["status"], body["outcome"], body["has_failure_findings"]), ("completed", "findings", True))
         self.assertEqual((body["project"], body["trace_id"], body["mode"]), ("default", TRACE_1, "bounded_read_only"))
         self.assertEqual(body["provider"], {"kind": "scripted", "name": "stub-scripted-loop", "model_id": "scripted-1", "region": None})
-        self.assertEqual((body["model_id"], body["prompt_version"]), ("scripted-1", "agent-v4"))
+        self.assertEqual((body["model_id"], body["prompt_version"]), ("scripted-1", "agent-v5"))
         self.assertEqual((body["turns"], body["tool_calls"], body["forced_submit"], body["forced_reason"]), (3, 2, False, None))
         self.assertEqual((body["failure_code"], body["candidate_count"], body["rejected"]), (None, 1, []))
         (kept,) = body["findings"]
@@ -324,7 +324,7 @@ class NotFoundTests(RouteCase):
         # The in-memory store is shared, so the route itself must refuse another project's attempt.
         other = AnalysisAttempt(
             attempt_id=uuid4(), project_id=PROJECT_B, trace_id=TRACE_1, mode="bounded_read_only",
-            provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v4", created_at=1,
+            provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v5", created_at=1,
         )
         self.attempts.create(other)
         missing = self.client.get(f"{ATTEMPTS}/{uuid4()}")
@@ -434,7 +434,7 @@ class RefusalTests(RouteCase):
 def _attempt(project_id, created_at):
     return AnalysisAttempt(
         attempt_id=uuid4(), project_id=project_id, trace_id=TRACE_1, mode="bounded_read_only",
-        provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v4", created_at=created_at,
+        provider_name="stub-scripted-loop", model_id="scripted-1", prompt_version="agent-v5", created_at=created_at,
     )
 
 

@@ -27,6 +27,7 @@ from uuid import UUID
 
 from ..contracts import SpanRecord, StatusCode, TraceRead
 from .facts import RetryGroup, build_structure, find_retry_groups, group_versions, originating_errors
+from .payload_text import readable_payload
 from .snapshot import HASH_PREFIX, InputTooLarge
 
 MAX_INDEX_SPANS = 100_000  # stored versions; a conflicted span counts once per version
@@ -338,6 +339,8 @@ class TraceIndex:
                     if here < start[:3]:
                         continue
                     value = getattr(version.record, field)
+                    if field != "status_description":
+                        value = readable_payload(value)  # as get_span shows it
                     if len(value) < len(needle):
                         continue
                     haystack = _fold(value)

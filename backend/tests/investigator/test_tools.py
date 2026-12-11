@@ -165,6 +165,7 @@ class Tool03Tests(unittest.TestCase):
             "span_name": name,
             "status": status,
             "attempt": attempt,
+            "retry_of_span_id": None,
             "duration_ms": duration,
         }
 
@@ -200,6 +201,7 @@ class Tool03Tests(unittest.TestCase):
             {
                 "span_id": sid(RESERVE),
                 "parent_span_id": sid(AGENT),
+                "retry_of_span_id": None,
                 "operation_type": "tool",
                 "span_name": "span-5",
                 "conflicted": False,

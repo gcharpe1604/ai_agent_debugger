@@ -28,7 +28,7 @@ from agent_debugger_api.investigator.grounding import (
     SnapshotEvidence,
 )
 from agent_debugger_api.investigator.ledger import Ledger
-from agent_debugger_api.investigator.schema import CandidateFinding, EvidenceRef
+from agent_debugger_api.investigator.schema import CandidateFinding, EvidenceRef, Relation
 from agent_debugger_api.investigator.snapshot import HASH_PREFIX
 from agent_debugger_api.investigator.tools import PAYLOAD_SLICE_CHARS, SPAN_FIELDS, ToolContext, run_tool
 from agent_debugger_api.investigator.trace_index import TraceIndex
@@ -150,8 +150,6 @@ class R1SeenTests(LedgerCase):
         cases = {
             "evidence": lambda span_id: {"evidence": [evidence(RESERVE), {"span_id": span_id, "field": "status_code"}]},
             "suspect": lambda span_id: {"suspicious_span_id": span_id},
-            "relation source": lambda span_id: {"relations": [relation("parent_of", span_id, RESERVE)]},
-            "relation target": lambda span_id: {"relations": [relation("link", RESERVE, span_id)]},
         }
         for where, overrides in cases.items():
             with self.subTest(where=where, span="not in the trace"):
@@ -160,8 +158,20 @@ class R1SeenTests(LedgerCase):
                 self.assertFalse(self.ctx.ledger.seen(sid(ORDER)))
                 self.assertEqual(self.reject(**overrides(sid(ORDER))), "unseen_span")
 
+    def test_a_relation_to_an_unknown_or_unseen_span_is_dropped_even_when_it_is_recorded(self):
+        self.get_span(RESERVE, "status")
+        self.assertFalse(self.ctx.ledger.seen(sid(AGENT)))
+        true_but_unseen = relation("parent_of", AGENT, RESERVE)
+        for bad in (true_but_unseen, relation("parent_of", MISSING, RESERVE)):
+            result = grounding.ground(self.evidence, output(finding(relations=[bad])))
+            self.assertEqual(result.findings[0].relations, ())
+            self.assertEqual([(e.code, e.kept) for e in result.report], [("relation_dropped", True)])
+        self.get_span(AGENT, "status")
+        result = grounding.ground(self.evidence, output(finding(relations=[true_but_unseen])))
+        self.assertEqual((len(result.findings[0].relations), result.report), (1, ()))
+
     def test_unknown_span_is_reported_before_unseen_span(self):
-        both = {"evidence": [evidence(RESERVE), evidence(ORDER)], "relations": [relation("link", RESERVE, MISSING)]}
+        both = {"evidence": [evidence(RESERVE), evidence(ORDER)], "suspicious_span_id": MISSING}
         self.assertEqual(self.reject(**both), "unknown_span")
 
     def test_a_real_span_of_another_trace_is_unknown(self):
@@ -447,14 +457,15 @@ class UnchangedRuleTests(LedgerCase):
     def test_r7_relations_are_read_from_the_stored_spans(self):
         self.use(*retry_trace("ERROR", "OK"))
         self.read_everything()
-        self.assertIsNone(self.reject_plain(evidence(PAY_1), relations=[relation("retry_of", PAY_2, PAY_1)]))
-        self.assertIsNone(self.reject_plain(evidence(PAY_1), relations=[relation("parent_of", AGENT, PAY_1)]))
-        self.assertEqual(
-            self.reject_plain(evidence(PAY_1), relations=[relation("retry_of", PAY_1, PAY_2)]), "unknown_relationship"
-        )
-        self.assertEqual(
-            self.reject_plain(evidence(PAY_1), relations=[relation("parent_of", PAY_1, AGENT)]), "unknown_relationship"
-        )
+        for kind, source, target, supported in (
+            ("retry_of", PAY_2, PAY_1, True),
+            ("parent_of", AGENT, PAY_1, True),
+            ("retry_of", PAY_1, PAY_2, False),
+            ("parent_of", PAY_1, AGENT, False),
+        ):
+            with self.subTest(kind=kind, source=source):
+                edge = Relation.model_validate(relation(kind, source, target))
+                self.assertEqual(grounding.relation_supported(self.evidence, edge), supported)
 
     def test_r8_r9_r10_r11_on_ledger_evidence(self):
         self.read_everything()

@@ -83,7 +83,7 @@ def attempt_record(**overrides) -> AnalysisAttempt:
         "mode": "bounded_read_only",
         "provider_name": "stub-scripted-loop",
         "model_id": "scripted-1",
-        "prompt_version": "agent-v4",
+        "prompt_version": "agent-v5",
         "created_at": 1_000,
     }
     fields.update(overrides)
@@ -143,7 +143,7 @@ class RoundTripTests(StoreCase):
             (row.id, row.user_id, row.project_id, row.trace_id, row.status, row.outcome),
             (attempt.attempt_id, USER_A, PROJECT_A, TRACE_1, "completed", "findings"),
         )
-        self.assertEqual((row.provider, row.model_id, row.prompt_version), ("stub-scripted-loop", "scripted-1", "agent-v4"))
+        self.assertEqual((row.provider, row.model_id, row.prompt_version), ("stub-scripted-loop", "scripted-1", "agent-v5"))
         self.assertEqual((row.turns, row.tool_calls, row.forced_submit, row.forced_reason), (3, 3, False, None))
         self.assertEqual((row.failure_code, row.failure_detail, row.grammar_cold), (None, None, None))
         self.assertEqual((row.created_at, row.started_at, row.finished_at), (attempt.created_at, attempt.started_at, attempt.finished_at))
@@ -211,6 +211,13 @@ class RoundTripTests(StoreCase):
             self.assertEqual((row.kind, row.chunk_id, row.content_hash), ("tool_call", None, text.content_hash))
         payload = [row for row in rows if row.field == "input_payload"]
         self.assertEqual([(row.span_id, row.text, row.tool) for row in payload], [(sid(RESERVE), RESERVE_INPUT, "get_span")])
+
+    def test_a_dropped_relation_is_stored_as_its_code_and_the_relation_is_not(self):
+        bad = {"kind": "parent_of", "from_span_id": sid(RESERVE), "to_span_id": sid(AGENT)}
+        attempt = self.investigate(script(dict(GROUNDED, relations=[*GROUNDED["relations"], bad])))
+        read_back = self.store.get(attempt.attempt_id)
+        self.assertEqual(read_back.grounding_report, (GroundingReportEntry(candidate_index=0, code="relation_dropped", kept=True),))
+        self.assertEqual([r.model_dump() for r in read_back.findings[0].relations], GROUNDED["relations"])
 
     def test_overview_texts_are_stored_on_step_0_as_call_overview(self):
         described = [
