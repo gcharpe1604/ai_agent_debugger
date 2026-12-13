@@ -7,7 +7,7 @@ import InvestigationControl from '../features/evidence/InvestigationControl.jsx'
 import InvestigationPanel from '../features/evidence/InvestigationPanel.jsx'
 import { useInvestigation } from '../features/evidence/useInvestigation.js'
 import { spanPriorities } from '../features/evidence/investigationModel.js'
-import { operationLabel } from '../features/trace/treeModel.js'
+import { buildIndex, operationLabel } from '../features/trace/treeModel.js'
 import { useTraceRead } from '../features/trace/useTraceRead.js'
 import { returnQuery } from '../features/trace/traceState.js'
 import TraceFacts from '../features/trace/TraceFacts.jsx'
@@ -34,6 +34,7 @@ export default function RunDetailPage({ repository, investigationRepository, rou
   const openPanel = () => setPanel(previous => ({ open: true, revision: previous.revision + 1 }))
   const panelButton = useRef(null)
   const closePanel = () => { setPanel(previous => ({ ...previous, open: false })); panelButton.current?.focus({ preventScroll: true }) }
+  const tree = useMemo(() => data ? buildIndex(data.spans) : null, [data])
   const labels = useMemo(() => new Map(data?.spans.map(span => [span.id, operationLabel(span)])), [data])
   const findings = investigation.attempt?.findings
   const badges = useMemo(() => spanPriorities(findings), [findings])
@@ -65,7 +66,7 @@ export default function RunDetailPage({ repository, investigationRepository, rou
         {data.quality && <div className="trace-quality"><Icon name="error"/>{data.quality}</div>}
         <TraceWorkspace data={data} route={route} repository={repository} cache={cache} busy={busy} error={error} retryRead={retry} loadMore={setLimit} receivedOnly={live} investigation={investigable ? {
           ...panel, close: closePanel, badges,
-          render: pane => <InvestigationPanel {...pane} investigation={investigation} repository={investigationRepository} labels={labels} close={closePanel} focusKey={panel.revision}/>,
+          render: pane => <InvestigationPanel {...pane} investigation={investigation} repository={investigationRepository} labels={labels} tree={tree} close={closePanel} focusKey={panel.revision}/>,
         } : undefined}/>
       </>
         : <section className="boundary" aria-busy={busy}>{busy ? <p role="status">Loading captured trace structure…</p> : <><h2>Trace unavailable</h2><p role="alert">{error}</p><button className="button" onClick={retry}>Retry trace read</button></>}</section>}

@@ -1,4 +1,5 @@
 import { PRIORITIES } from './investigationLabels.js'
+import { isOriginatingError } from '../trace/treeModel.js'
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
 const rank = priority => { const at = PRIORITIES.indexOf(String(priority).toUpperCase()); return at < 0 ? PRIORITIES.length : at }
@@ -47,10 +48,19 @@ export function verdict(attempt) {
   if (attempt?.outcome === 'insufficient_evidence') return { kind: 'unsure', text: 'Not enough recorded data to say what went wrong.' }
   return { kind: 'unsure', text: 'No grounded findings returned' }
 }
-// Kept findings split into failures (the rule above) and everything else, which is related to them:
-// a possible origin, a recovered retry, a coverage note, a Low item of any type.
-export function headlineCounts(findings = []) {
-  const failures = findings.filter(isFailure).length
+// Kept findings split into failures and everything else, which is related to them: a possible origin,
+// a recovered retry, a coverage note, a Low item of any type. An observed failure counts only on an
+// originating error (ERROR, no ERROR descendant in `tree`, a buildIndex result); on a span above one it
+// is the same failure propagated. Its span is the suspect, else the first cited span; a span missing
+// from the tree keeps the claim and priority rule.
+const findingSpan = finding => finding.spanId || finding.citations?.find(citation => citation.spanId)?.spanId
+function countsAsFailure(finding, tree) {
+  if (!isFailure(finding)) return false
+  if (finding.claimType !== 'observed_failure') return true
+  return isOriginatingError(tree, findingSpan(finding)) ?? true
+}
+export function headlineCounts(findings = [], tree = null) {
+  const failures = findings.filter(finding => countsAsFailure(finding, tree)).length
   return { failures, related: findings.length - failures }
 }
 // "1 failure · 1 related", "2 failures", "No failures · 1 related"; null with no findings.

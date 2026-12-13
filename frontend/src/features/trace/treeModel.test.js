@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ROW_HEIGHT, buildIndex, visibleTree, windowRows, restoreAnchor, statusText } from './treeModel.js'
+import { ROW_HEIGHT, buildIndex, visibleTree, windowRows, restoreAnchor, statusText, isOriginatingError } from './treeModel.js'
 
 const spans = [
   { id: 'root', parentId: null, name: 'Run', type: 'run', status: 'OK', duration: 1000 },
@@ -62,5 +62,13 @@ describe('bounded row rendering and anchors', () => {
   })
   it('restores a stable anchor when structure is appended or reordered', () => {
     expect(restoreAnchor([{ id: 'new' }, { id: 'root' }, { id: 'agent' }], { id: 'agent', offset: 7 })).toBe(2 * ROW_HEIGHT + 7)
+  })
+})
+
+describe('isOriginatingError', () => {
+  const s = (id, status, parentId = null) => ({ id, status, parentId })
+  it('is an ERROR span with no ERROR descendant', () => {
+    const index = buildIndex([s('r', 'ERROR'), s('a', 'OK', 'r'), s('b', 'ERROR', 'a'), s('c', 'OK')])
+    expect([isOriginatingError(index, 'r'), isOriginatingError(index, 'b'), isOriginatingError(index, 'a'), isOriginatingError(index, 'x')]).toEqual([false, true, false, null])
   })
 })

@@ -47,6 +47,23 @@ export function buildIndex(spans) {
   }
   return { byId, children, roots, missing, cyclic: [...cyclic].map(id => byId.get(id)), spans }
 }
+// The backend's error_leaves rule on a buildIndex tree: an ERROR span with no ERROR descendant.
+// null when the span is not in the tree.
+export function isOriginatingError(index, id) {
+  const span = index?.byId.get(id)
+  if (!span) return null
+  if (span.status !== 'ERROR') return false
+  const seen = new Set([id]), stack = [...(index.children.get(id) || [])]
+  while (stack.length) {
+    const child = stack.pop()
+    if (seen.has(child.id)) continue
+    seen.add(child.id)
+    if (child.status === 'ERROR') return false
+    stack.push(...(index.children.get(child.id) || []))
+  }
+  return true
+}
+
 export function ancestors(index, id) {
   const result = [], visited = new Set([id])
   let parent = index.byId.get(index.byId.get(id)?.parentId)

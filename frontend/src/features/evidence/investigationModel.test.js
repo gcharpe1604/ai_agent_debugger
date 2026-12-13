@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { effortLine, findingKind, findingSummary, headlineCounts, headlineText, limitationList, rejectedLine, sortFindings, spanPriorities, summarize, verdict } from './investigationModel.js'
+import { buildIndex } from '../trace/treeModel.js'
 
 const finding = (claimType, priority, more = {}) => ({ id: `${claimType}-${priority}`, claimType, priority, limitations: [], ...more })
 const completed = (findings, more = {}) => ({ state: 'Completed', outcome: 'findings', findings, ...more })
@@ -70,8 +71,11 @@ describe('panel model', () => {
 })
 
 describe('headline counts', () => {
-  const failure = n => finding('observed_failure', 'HIGH', { id: `f${n}` })
-  const related = n => finding('suspected_origin', 'MEDIUM', { id: `r${n}` })
+  const span = (id, status, parentId = null) => ({ id, status, parentId })
+  // root OK -> e0, e1 (sibling originating errors) and ok0, ok1
+  const grid = buildIndex([span('root', 'OK'), span('e0', 'ERROR', 'root'), span('e1', 'ERROR', 'root'), span('ok0', 'OK', 'root'), span('ok1', 'OK', 'root')])
+  const failure = n => finding('observed_failure', 'HIGH', { id: `f${n}`, spanId: `e${n}` })
+  const related = n => finding('suspected_origin', 'MEDIUM', { id: `r${n}`, spanId: `ok${n}` })
   const expected = {
     '0,0': null, '0,1': 'No failures · 1 related', '0,2': 'No failures · 2 related',
     '1,0': '1 failure', '1,1': '1 failure · 1 related', '1,2': '1 failure · 2 related',
@@ -81,15 +85,34 @@ describe('headline counts', () => {
     const [f, r] = key.split(',').map(Number)
     it(`${f} failures and ${r} related -> ${text}`, () => {
       const list = [...Array.from({ length: f }, (_, i) => failure(i)), ...Array.from({ length: r }, (_, i) => related(i))]
-      expect(headlineCounts(list)).toEqual({ failures: f, related: r })
-      expect(headlineText(headlineCounts(list))).toBe(text)
+      expect(headlineCounts(list, grid)).toEqual({ failures: f, related: r })
+      expect(headlineText(headlineCounts(list, grid))).toBe(text)
     })
   }
+  it('TOOL-03: a failure on the ERROR root above the failed reserve call is related (propagated)', () => {
+    const tree = buildIndex([span('root', 'ERROR'), span('agent', 'ERROR', 'root'), span('plan', 'OK', 'agent'), span('reserve', 'ERROR', 'agent')])
+    const list = [finding('observed_failure', 'HIGH', { id: 'a', spanId: 'reserve' }), finding('observed_failure', 'MEDIUM', { id: 'b', spanId: 'root' })]
+    expect(headlineText(headlineCounts(list, tree))).toBe('1 failure · 1 related')
+  })
+  it('without a suspect, the first cited span decides', () => {
+    const tree = buildIndex([span('root', 'ERROR'), span('leaf', 'ERROR', 'root')])
+    const cited = id => finding('observed_failure', 'HIGH', { id, spanId: null, citations: [{ id: 'c', spanId: null }, { id: 'd', spanId: id }] })
+    expect(headlineCounts([cited('leaf'), cited('root')], tree)).toEqual({ failures: 1, related: 1 })
+  })
+  it('a failure on an OK span is related; on a span missing from the tree it keeps the old rule', () => {
+    expect(headlineCounts([finding('observed_failure', 'HIGH', { spanId: 'ok0' })], grid)).toEqual({ failures: 0, related: 1 })
+    expect(headlineCounts([finding('observed_failure', 'HIGH', { spanId: 'gone' })], grid)).toEqual({ failures: 1, related: 0 })
+    expect(headlineCounts([finding('observed_failure', 'HIGH', { spanId: 'e0' })])).toEqual({ failures: 1, related: 0 })
+  })
+  it('RAG-04: an inconsistency on an OK span is still a failure', () => {
+    const tree = buildIndex([span('root', 'OK'), span('answer', 'OK', 'root')])
+    expect(headlineText(headlineCounts([finding('inconsistency', 'HIGH', { spanId: 'answer' })], tree))).toBe('1 failure')
+  })
   it('a recovered retry alone is related (TOOL-07)', () => {
-    expect(headlineText(headlineCounts([finding('recovered_failure', 'LOW')]))).toBe('No failures · 1 related')
+    expect(headlineText(headlineCounts([finding('recovered_failure', 'LOW', { spanId: 'e0' })], grid))).toBe('No failures · 1 related')
   })
   it('a Low observed failure is related; Medium inconsistency is a failure', () => {
-    expect(headlineCounts([finding('observed_failure', 'LOW'), finding('inconsistency', 'MEDIUM')])).toEqual({ failures: 1, related: 1 })
-    expect(headlineCounts([finding('completeness', 'HIGH')])).toEqual({ failures: 0, related: 1 })
+    expect(headlineCounts([finding('observed_failure', 'LOW', { spanId: 'e0' }), finding('inconsistency', 'MEDIUM', { spanId: 'ok0' })], grid)).toEqual({ failures: 1, related: 1 })
+    expect(headlineCounts([finding('completeness', 'HIGH', { spanId: 'e0' })], grid)).toEqual({ failures: 0, related: 1 })
   })
 })
