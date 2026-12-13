@@ -89,13 +89,24 @@ def run(
             started = time.monotonic()
             try:
                 provider = live or scripted_provider(sid)
-                attempt = AgentInvestigator(
-                    store, provider, InMemoryAttemptStore()
-                ).investigate(scenario.project_id, scenario.trace_id)
+                attempts = InMemoryAttemptStore()
+                attempt = AgentInvestigator(store, provider, attempts).investigate(
+                    scenario.project_id, scenario.trace_id
+                )
+                requests = [
+                    step.usage
+                    for step in attempts.steps(attempt.attempt_id) or ()
+                    if step.kind == "model" and step.usage is not None
+                ]
                 wall_ms = int((time.monotonic() - started) * 1000)
                 model_id = attempt.model_id or model_id
                 record = report.run_record(
-                    sid, number, attempt, grade(sid, attempt, scenario.facts), wall_ms
+                    sid,
+                    number,
+                    attempt,
+                    grade(sid, attempt, scenario.facts),
+                    wall_ms,
+                    requests,
                 )
             except Exception as error:  # noqa: BLE001 - one broken run must not stop the eval
                 record = report.crashed_record(

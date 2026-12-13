@@ -19,6 +19,7 @@ from agent_debugger_api.investigator.grounding import (
     PAYLOAD_LIMITATION,
     GroundedFinding,
 )
+from agent_debugger_api.investigator.provider import Usage
 from agent_debugger_api.investigator.schema import EvidenceRef
 
 from tests.investigator.synthetic import slow
@@ -244,28 +245,71 @@ class GraderTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
-    def test_cost_uses_the_one_price_table(self):
+    def test_both_tiers_are_in_the_one_price_table(self):
+        self.assertEqual(report.LONG_PROMPT_TOKENS, 100_000)
         self.assertEqual(
             report.PRICE_PER_MTOK,
-            {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+            {
+                "standard": {
+                    "input": 0.10,
+                    "output": 0.50,
+                    "cache_read": 0.01,
+                    "cache_write": 0.125,
+                },
+                "long": {
+                    "input": 0.50,
+                    "output": 2.50,
+                    "cache_read": 0.05,
+                    "cache_write": 0.625,
+                },
+            },
         )
+
+    def test_a_request_at_100000_prompt_tokens_uses_the_standard_tier(self):
+        # prompt = input + cache read + cache write = 100,000 exactly
+        at_limit = Usage(
+            input=40_000, output=1_000, cache_read=50_000, cache_write=10_000
+        )
+        expected = (
+            40_000 * 0.10 + 1_000 * 0.50 + 50_000 * 0.01 + 10_000 * 0.125
+        ) / 1_000_000
+        self.assertAlmostEqual(report.request_cost_usd(at_limit), expected)
+
+    def test_a_request_at_100001_prompt_tokens_bills_the_whole_request_at_the_long_tier(
+        self,
+    ):
+        over = Usage(input=40_001, output=1_000, cache_read=50_000, cache_write=10_000)
+        expected = (
+            40_001 * 0.50 + 1_000 * 2.50 + 50_000 * 0.05 + 10_000 * 0.625
+        ) / 1_000_000
+        self.assertAlmostEqual(report.request_cost_usd(over), expected)
+
+    def test_a_run_mixing_both_tiers_sums_each_request_at_its_own_tier(self):
+        small = Usage(input=10_000, output=500)  # standard: 0.001 + 0.00025
+        big = Usage(
+            input=60_000, output=500, cache_read=50_000
+        )  # long: 0.03 + 0.00125 + 0.0025
         self.assertAlmostEqual(
-            report.cost_usd(1_000_000, 1_000_000, 1_000_000, 1_000_000), 0.735
+            report.cost_usd([small, big, small]), 0.00125 + 0.03375 + 0.00125
         )
-        self.assertEqual(report.cost_usd(None, None, None, None), 0.0)
+        # Priced on the run's totals instead, all of it would be long tier: the per-request rule matters.
+        total = small + big + small
+        self.assertNotAlmostEqual(
+            report.cost_usd([small, big, small]), report.request_cost_usd(total)
+        )
         run = report.run_record(
             "E1",
             1,
-            attempt(finding("observed_failure")).model_copy(
-                update={"input_tokens": 20_000, "output_tokens": 2_000}
-            ),
+            attempt(finding("observed_failure")),
             grade("E1", attempt(), {"failing_span": FAIL}),
             10,
+            [small, big, small],
         )
-        self.assertAlmostEqual(run.cost_usd, 0.003)
+        self.assertAlmostEqual(run.cost_usd, 0.03625)
         summary = report.summarize([run, run], 2)
-        self.assertAlmostEqual(summary["scenarios"]["E1"]["cost_usd"], 0.006)
-        self.assertAlmostEqual(summary["cost_usd"], 0.006)
+        self.assertAlmostEqual(summary["scenarios"]["E1"]["cost_usd"], 0.0725)
+        self.assertAlmostEqual(summary["cost_usd"], 0.0725)
+        self.assertEqual(report.cost_usd([]), 0.0)
 
     def test_markdown_header_names_each_trace_source_and_hash(self):
         meta = {

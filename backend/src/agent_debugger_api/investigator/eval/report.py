@@ -5,15 +5,19 @@ from dataclasses import asdict, dataclass
 
 from .graders import Grade
 
-# Claude Haiku 5.5, USD per million tokens, prompts up to 100K tokens (the loop keeps each request under
-# its 100K estimate). Input and output: Anthropic model table as cached 2026-11-03. That table gives no
-# cache prices for this model; they are derived from the documented multipliers (cache read 0.1x input,
-# 5-minute cache write 1.25x input). Change prices here only.
+# Claude Haiku 5.5, USD per million tokens, two tiers by the size of one request's prompt
+# (input + cache read + cache write tokens): up to LONG_PROMPT_TOKENS, and above it, where the whole
+# request is billed at the higher rates. Source: Anthropic pricing docs, both tiers, checked 2026-12-14.
+# Change prices here only.
+LONG_PROMPT_TOKENS = 100_000
 PRICE_PER_MTOK = {
-    "input": 0.10,
-    "output": 0.50,
-    "cache_read": 0.01,
-    "cache_write": 0.125,
+    "standard": {
+        "input": 0.10,
+        "output": 0.50,
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+    },
+    "long": {"input": 0.50, "output": 2.50, "cache_read": 0.05, "cache_write": 0.625},
 }
 PASS_GATE = 2  # passes needed out of 3 (spec §15)
 LATENCY_GATE_S = 45.0
@@ -43,25 +47,29 @@ class RunRecord:
     cost_usd: float = 0.0
 
 
-def cost_usd(
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-) -> float:
-    """USD for one run at PRICE_PER_MTOK. `input_tokens` is uncached input, as the adapters report it."""
+def request_cost_usd(usage) -> float:
+    """USD for one model request (`provider.Usage`; `input` is uncached input, as the adapters report it).
+    A prompt over LONG_PROMPT_TOKENS bills the whole request, output included, at the long tier."""
+    prompt = usage.input + usage.cache_read + usage.cache_write
+    prices = PRICE_PER_MTOK["long" if prompt > LONG_PROMPT_TOKENS else "standard"]
     counts = {
-        "input": input_tokens,
-        "output": output_tokens,
-        "cache_read": cache_read_tokens,
-        "cache_write": cache_write_tokens,
+        "input": usage.input,
+        "output": usage.output,
+        "cache_read": usage.cache_read,
+        "cache_write": usage.cache_write,
     }
-    return (
-        sum((counts[kind] or 0) * price for kind, price in PRICE_PER_MTOK.items())
-        / 1_000_000
-    )
+    return sum(counts[kind] * price for kind, price in prices.items()) / 1_000_000
+
+
+def cost_usd(requests) -> float:
+    """USD for one run: the sum over its model requests, each priced on its own."""
+    return sum(request_cost_usd(usage) for usage in requests)
 
 
 def run_record(
-    scenario_id: str, run: int, attempt, grade: Grade, wall_ms: int
+    scenario_id: str, run: int, attempt, grade: Grade, wall_ms: int, requests=()
 ) -> RunRecord:
+    """`requests`: the `provider.Usage` of each model request of the run (its model steps)."""
     return RunRecord(
         scenario=scenario_id,
         run=run,
@@ -84,12 +92,7 @@ def run_record(
         cache_write_tokens=attempt.cache_write_tokens,
         model_latency_ms=attempt.latency_ms,
         wall_ms=wall_ms,
-        cost_usd=cost_usd(
-            attempt.input_tokens,
-            attempt.output_tokens,
-            attempt.cache_read_tokens,
-            attempt.cache_write_tokens,
-        ),
+        cost_usd=cost_usd(requests),
     )
 
 
@@ -187,7 +190,7 @@ def to_markdown(
         (
             f"Grounding-drop rate: {num(summary['grounding_drop_rate'], '{:.2f}')} ({summary['rejected']} rejected of {summary['candidates']} candidates). "
             f"Median latency: {num(summary['median_latency_s'], '{:.1f}')} s. "
-            f"Cost: {summary['cost_usd']:.4f} USD (Haiku 5.5 prices, `report.PRICE_PER_MTOK`). "
+            f"Cost: {summary['cost_usd']:.4f} USD (Haiku 5.5 prices per request, both tiers, `report.PRICE_PER_MTOK`). "
             f"Gate: scenarios {'met' if gate['scenarios_pass'] else 'not met'}, latency {'met' if gate['median_latency_ok'] else 'not met'}."
         ),
         "",
