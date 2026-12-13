@@ -1,7 +1,8 @@
 # Production stack for one VM (4 GB RAM + 2 GB swap). See docs/deployment.md.
 #   cp .env.prod.example .env.prod   # fill it in
 #   docker compose -f compose.prod.yaml up -d --build
-# Only Caddy publishes ports (80, 443). Every setting comes from .env.prod.
+# Only Caddy publishes ports (80, 443). Settings come from .env.prod; model and cloud
+# credentials come from .env.prod.secrets, which only the api service reads.
 name: agent-debugger
 
 x-env: &env
@@ -97,7 +98,12 @@ services:
     build:
       context: ./backend
     image: agent-debugger-backend:local
-    <<: *env
+    # The only service that gets the secrets file. Optional, so scripted mode boots without it.
+    env_file:
+      - path: .env.prod
+        required: true
+      - path: .env.prod.secrets
+        required: false
     restart: unless-stopped
     depends_on:
       postgres:
