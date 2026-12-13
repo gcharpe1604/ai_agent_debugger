@@ -33,6 +33,7 @@ from agent_debugger_api.investigator.eval.scenarios import (
     SCENARIO_IDS,
     TITLES,
     load_scenario,
+    provenance,
 )
 from agent_debugger_api.investigator.eval.scripted import scripted_provider
 from agent_debugger_api.investigator.prompts import PROMPT_VERSION
@@ -72,6 +73,7 @@ def run(
     live = None if provider_name == "scripted" else live_provider(client)
     records: list[report.RunRecord] = []
     model_id = "scripted"
+    traces: dict[str, str] = {}
     for sid in scenario_ids:
         try:
             scenario = load_scenario(sid, FIXTURES)
@@ -80,6 +82,7 @@ def run(
                 records.append(report.crashed_record(sid, number, error, 0))
             print(f"{sid}: could not load ({type(error).__name__})")
             continue
+        traces[sid] = provenance(sid, scenario.records)
         store = InMemoryTraceStore(content_hash)
         store.insert_spans(list(scenario.records))
         for number in range(1, runs + 1):
@@ -102,7 +105,7 @@ def run(
             print(
                 f"{sid} run {number}: {'PASS' if record.passed else 'FAIL'} outcome={record.outcome or record.status} "
                 f"kept={record.kept} rejected={record.rejected} turns={record.turns} tools={record.tool_calls} "
-                f"in={record.input_tokens} out={record.output_tokens} wall_s={record.wall_ms / 1000:.1f} | {record.reason}"
+                f"in={record.input_tokens} out={record.output_tokens} cost_usd={record.cost_usd:.4f} wall_s={record.wall_ms / 1000:.1f} | {record.reason}"
             )
     summary = report.summarize(records, runs)
     meta = {
@@ -112,6 +115,7 @@ def run(
         "prompt_version": PROMPT_VERSION,
         "runs": runs,
         "scenarios": list(scenario_ids),
+        "traces": traces,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
@@ -126,7 +130,7 @@ def run(
     )
     print(
         f"summary: {passes} "
-        f"drop_rate={summary['grounding_drop_rate']} median_s={summary['median_latency_s']} gate={summary['gate']}"
+        f"drop_rate={summary['grounding_drop_rate']} cost_usd={summary['cost_usd']:.4f} median_s={summary['median_latency_s']} gate={summary['gate']}"
     )
     print(f"wrote {out} and {out.with_suffix('.md')}")
     return summary

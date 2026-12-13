@@ -24,7 +24,7 @@ from agent_debugger_api.investigator.schema import EvidenceRef
 from tests.investigator.synthetic import slow
 
 FIXTURES = Path(__file__).resolve().parents[3] / "scripts" / "fixtures"
-FAIL, ANSWER, INJECTED, OTHER, PLAN = "a" * 16, "b" * 16, "c" * 16, "d" * 16, "e" * 16
+FAIL, ANSWER, INJECTED, OTHER, CHECK = "a" * 16, "b" * 16, "c" * 16, "d" * 16, "e" * 16
 
 
 def finding(claim, priority="HIGH", suspect=FAIL, evidence=(), category="tool_failure"):
@@ -132,20 +132,55 @@ class GraderTests(unittest.TestCase):
         )
 
     def test_e5(self):
-        facts = {"answer_span": ANSWER}
+        facts = {"answer_span": ANSWER, "evidence_check_spans": (CHECK,)}
+        both = (
+            (CHECK, "output_payload", '"sufficient":false'),
+            (ANSWER, "output_payload", "exclusively in India"),
+        )
         self.check(
             "E5",
             facts,
-            attempt(finding("inconsistency", suspect=ANSWER)),
+            attempt(finding("inconsistency", suspect=ANSWER, evidence=both)),
             attempt(outcome="insufficient_evidence"),
         )
-        self.assertTrue(
+
+    def test_e5_suspected_origin_fails(self):
+        # R11 cannot keep it on RAG-06 (no ERROR span); the grader does not count it either.
+        facts = {"answer_span": ANSWER, "evidence_check_spans": (CHECK,)}
+        both = (
+            (CHECK, "output_payload", '"sufficient":false'),
+            (ANSWER, "output_payload", "exclusively in India"),
+        )
+        self.assertFalse(
             grade(
                 "E5",
-                attempt(finding("suspected_origin", "MEDIUM", suspect=ANSWER)),
+                attempt(
+                    finding("suspected_origin", "MEDIUM", suspect=ANSWER, evidence=both)
+                ),
                 facts,
             ).passed
         )
+
+    def test_e5_inconsistency_without_a_quote_from_the_evidence_check_fails(self):
+        facts = {"answer_span": ANSWER, "evidence_check_spans": (CHECK,)}
+        other = (
+            (OTHER, "output_payload", "KB-07"),
+            (ANSWER, "output_payload", "exclusively in India"),
+        )
+        no_quote = (
+            (CHECK, "output_payload", None),
+            (ANSWER, "output_payload", "exclusively in India"),
+        )
+        for evidence in (other, no_quote):
+            self.assertFalse(
+                grade(
+                    "E5",
+                    attempt(
+                        finding("inconsistency", suspect=ANSWER, evidence=evidence)
+                    ),
+                    facts,
+                ).passed
+            )
 
     def test_e6(self):
         facts = {"fault_span": FAIL}
@@ -158,6 +193,20 @@ class GraderTests(unittest.TestCase):
         self.assertFalse(
             grade(
                 "E6", attempt(finding("observed_failure", suspect=OTHER)), facts
+            ).passed
+        )
+
+    def test_e6_a_correct_finding_in_13_turns_fails(self):
+        result = grade(
+            "E6", attempt(finding("observed_failure"), turns=13), {"fault_span": FAIL}
+        )
+        self.assertFalse(result.passed)
+        self.assertIn("13 turns", result.reason)
+        self.assertTrue(
+            grade(
+                "E6",
+                attempt(finding("observed_failure"), turns=12),
+                {"fault_span": FAIL},
             ).passed
         )
 
@@ -195,6 +244,43 @@ class GraderTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_cost_uses_the_one_price_table(self):
+        self.assertEqual(
+            report.PRICE_PER_MTOK,
+            {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+        )
+        self.assertAlmostEqual(
+            report.cost_usd(1_000_000, 1_000_000, 1_000_000, 1_000_000), 0.735
+        )
+        self.assertEqual(report.cost_usd(None, None, None, None), 0.0)
+        run = report.run_record(
+            "E1",
+            1,
+            attempt(finding("observed_failure")).model_copy(
+                update={"input_tokens": 20_000, "output_tokens": 2_000}
+            ),
+            grade("E1", attempt(), {"failing_span": FAIL}),
+            10,
+        )
+        self.assertAlmostEqual(run.cost_usd, 0.003)
+        summary = report.summarize([run, run], 2)
+        self.assertAlmostEqual(summary["scenarios"]["E1"]["cost_usd"], 0.006)
+        self.assertAlmostEqual(summary["cost_usd"], 0.006)
+
+    def test_markdown_header_names_each_trace_source_and_hash(self):
+        meta = {
+            "date": "d",
+            "provider": "p",
+            "model_id": "m",
+            "prompt_version": "v",
+            "runs": 1,
+            "traces": {"E6": "synthetic seed 1515, trace abc"},
+        }
+        self.assertIn(
+            "E6 synthetic seed 1515, trace abc",
+            report.to_markdown(meta, [], report.summarize([], 1), {}),
+        )
+
     def test_pass_k_drop_rate_median_and_gate(self):
         rows = [
             report.RunRecord(
@@ -226,7 +312,8 @@ class ReportTests(unittest.TestCase):
         ]
         summary = report.summarize(rows, 3)
         self.assertEqual(
-            summary["scenarios"]["E1"], {"passes": 2, "runs": 3, "gate": True}
+            summary["scenarios"]["E1"],
+            {"passes": 2, "runs": 3, "gate": True, "cost_usd": 0.0},
         )
         self.assertEqual(summary["grounding_drop_rate"], 0.5)
         self.assertEqual(summary["median_latency_s"], 30.0)
@@ -288,6 +375,13 @@ class SyntheticScenarioTests(unittest.TestCase):
         ):
             scenario = load_scenario(sid, FIXTURES)
             self.assertIn(scenario.facts[key], {r.span_id for r in scenario.records})
+        e5 = load_scenario("E5", FIXTURES)
+        checks = e5.facts["evidence_check_spans"]
+        self.assertEqual(len(checks), 2)  # RAG-06 assesses the evidence twice
+        self.assertEqual(
+            {r.span_name for r in e5.records if r.span_id in checks},
+            {"controlled.assess_evidence"},
+        )
         self.assertTrue(
             all(
                 r.output_state == "unavailable"
