@@ -47,6 +47,17 @@ export function verdict(attempt) {
   if (attempt?.outcome === 'insufficient_evidence') return { kind: 'unsure', text: 'Not enough recorded data to say what went wrong.' }
   return { kind: 'unsure', text: 'No grounded findings returned' }
 }
+// Kept findings split into failures (the rule above) and everything else, which is related to them:
+// a possible origin, a recovered retry, a coverage note, a Low item of any type.
+export function headlineCounts(findings = []) {
+  const failures = findings.filter(isFailure).length
+  return { failures, related: findings.length - failures }
+}
+// "1 failure · 1 related", "2 failures", "No failures · 1 related"; null with no findings.
+export function headlineText({ failures, related }) {
+  if (!failures && !related) return null
+  return [failures ? plural(failures, 'failure') : related ? 'No failures' : null, related ? `${related} related` : null].filter(Boolean).join(' · ')
+}
 export const findingKind = finding => isFailure(finding) ? 'failures' : 'findings'
 export const findingSummary = finding => summarize(finding.explanation || finding.title)
 

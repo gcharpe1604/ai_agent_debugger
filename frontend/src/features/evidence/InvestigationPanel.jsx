@@ -3,7 +3,7 @@ import Icon from '../../components/Icon.jsx'
 import Timestamp from '../../components/Timestamp.jsx'
 import { formatSpanDuration } from '../../app/format.js'
 import { FORCED_LABELS, adjustmentLabel, rejectionLabel, stepLabel } from './investigationLabels.js'
-import { effortLine, findingKind, findingSummary, limitationList, rejectedLine, sortFindings, verdict } from './investigationModel.js'
+import { effortLine, findingKind, findingSummary, headlineCounts, headlineText, limitationList, rejectedLine, sortFindings, verdict } from './investigationModel.js'
 import './investigation.css'
 
 // Verdict kind -> StatusLabel's icon and colour.
@@ -128,7 +128,9 @@ function Result({ attempt, repository, spanName, openSpan, retry }) {
   const headline = verdict(attempt)
   const [top, ...others] = sortFindings(attempt.findings)
   const failed = attempt.state === 'Failed'
+  const counts = failed ? null : headlineText(headlineCounts(attempt.findings))
   return <>
+    {counts && <p className="investigation-counts" data-testid="investigation-counts">{counts}</p>}
     {failed ? <div className="investigation-failed"><div role="alert"><Summary {...headline}/></div>{retry && <button type="button" className="button small" onClick={retry}>Retry</button>}</div>
       : top ? <Finding finding={top} kind={headline.kind} level={2} spanName={spanName} openSpan={openSpan}/>
         // A scripted provider looked at nothing: the sentence alone would blame the recorded data.
