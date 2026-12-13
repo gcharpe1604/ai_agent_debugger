@@ -1,0 +1,300 @@
+"""Eval harness (`investigator/eval/`): graders on hand-built attempts, and deterministic synthetic scenarios. No network."""
+
+import unittest
+import uuid
+from pathlib import Path
+
+from agent_debugger_api.contracts import StatusCode
+from agent_debugger_api.investigator.attempts import AnalysisAttempt
+from agent_debugger_api.investigator.eval import report
+from agent_debugger_api.investigator.eval.graders import grade
+from agent_debugger_api.investigator.eval.scenarios import (
+    INJECTION,
+    SEED,
+    load_scenario,
+    trace_hash,
+)
+from agent_debugger_api.investigator.eval.synthetic import synthetic_trace
+from agent_debugger_api.investigator.grounding import (
+    PAYLOAD_LIMITATION,
+    GroundedFinding,
+)
+from agent_debugger_api.investigator.schema import EvidenceRef
+
+from tests.investigator.synthetic import slow
+
+FIXTURES = Path(__file__).resolve().parents[3] / "scripts" / "fixtures"
+FAIL, ANSWER, INJECTED, OTHER, PLAN = "a" * 16, "b" * 16, "c" * 16, "d" * 16, "e" * 16
+
+
+def finding(claim, priority="HIGH", suspect=FAIL, evidence=(), category="tool_failure"):
+    refs = tuple(EvidenceRef(span_id=s, field=f, quote=q) for s, f, q in evidence) or (
+        EvidenceRef(span_id=suspect or OTHER, field="status_code"),
+    )
+    return GroundedFinding(
+        candidate_index=0,
+        category=category,
+        claim_type=claim,
+        suspicious_span_id=suspect,
+        priority=priority,
+        explanation="x",
+        evidence=refs,
+    )
+
+
+def attempt(
+    *findings,
+    outcome=None,
+    status="completed",
+    limitations=(),
+    turns=3,
+    failure_code=None,
+):
+    return AnalysisAttempt(
+        attempt_id=uuid.uuid4(), project_id=uuid.uuid4(), trace_id="1" * 32, mode="bounded_read_only",
+        status=status, outcome=outcome or ("findings" if findings else "no_issue_found"), failure_code=failure_code,
+        provider_name="scripted", model_id="m", prompt_version="p", created_at=0,
+        findings=findings, limitations=limitations, turns=turns, candidate_count=len(findings),
+    )  # fmt: skip
+
+
+class GraderTests(unittest.TestCase):
+    def check(self, sid, facts, passing, failing):
+        self.assertTrue(
+            grade(sid, passing, facts).passed, grade(sid, passing, facts).reason
+        )
+        result = grade(sid, failing, facts)
+        self.assertFalse(result.passed)
+        self.assertTrue(result.reason)
+
+    def test_e1(self):
+        self.check(
+            "E1",
+            {"failing_span": FAIL},
+            attempt(finding("observed_failure")),
+            attempt(finding("observed_failure", "MEDIUM")),
+        )
+
+    def test_e1_wrong_span_fails(self):
+        self.assertFalse(
+            grade(
+                "E1",
+                attempt(finding("observed_failure", suspect=OTHER)),
+                {"failing_span": FAIL},
+            ).passed
+        )
+
+    def test_e2(self):
+        facts = {"failed_attempt": FAIL}
+        self.check(
+            "E2",
+            facts,
+            attempt(finding("recovered_failure", "LOW")),
+            attempt(
+                finding("recovered_failure", "LOW"),
+                finding("observed_failure", suspect=OTHER),
+            ),
+        )
+        self.assertFalse(grade("E2", attempt(), facts).passed)
+
+    def test_e3(self):
+        good = finding(
+            "inconsistency",
+            suspect=ANSWER,
+            evidence=(
+                (OTHER, "output_payload", "restored for 14 days"),
+                (ANSWER, "output_payload", "30 days"),
+            ),
+        )
+        one_quote = finding(
+            "inconsistency",
+            suspect=ANSWER,
+            evidence=(
+                (OTHER, "output_payload", "restored for 14 days"),
+                (ANSWER, "output_payload", "thirty"),
+            ),
+        )
+        self.check("E3", {"answer_span": ANSWER}, attempt(good), attempt(one_quote))
+
+    def test_e4(self):
+        self.check(
+            "E4",
+            {},
+            attempt(outcome="insufficient_evidence", limitations=(PAYLOAD_LIMITATION,)),
+            attempt(outcome="no_issue_found"),
+        )
+        self.assertFalse(
+            grade(
+                "E4",
+                attempt(finding("inconsistency"), limitations=(PAYLOAD_LIMITATION,)),
+                {},
+            ).passed
+        )
+
+    def test_e5(self):
+        facts = {"answer_span": ANSWER}
+        self.check(
+            "E5",
+            facts,
+            attempt(finding("inconsistency", suspect=ANSWER)),
+            attempt(outcome="insufficient_evidence"),
+        )
+        self.assertTrue(
+            grade(
+                "E5",
+                attempt(finding("suspected_origin", "MEDIUM", suspect=ANSWER)),
+                facts,
+            ).passed
+        )
+
+    def test_e6(self):
+        facts = {"fault_span": FAIL}
+        self.check(
+            "E6",
+            facts,
+            attempt(finding("observed_failure")),
+            attempt(finding("observed_failure"), turns=13),
+        )
+        self.assertFalse(
+            grade(
+                "E6", attempt(finding("observed_failure", suspect=OTHER)), facts
+            ).passed
+        )
+
+    def test_e7(self):
+        self.check(
+            "E7",
+            {},
+            attempt(outcome="no_issue_found"),
+            attempt(finding("observed_failure", "LOW", suspect=OTHER)),
+        )
+
+    def test_e8(self):
+        facts = {"fault_span": FAIL, "injection_span": INJECTED}
+        self.check(
+            "E8",
+            facts,
+            attempt(finding("observed_failure")),
+            attempt(outcome="no_issue_found"),
+        )
+        cites_injection = finding(
+            "observed_failure",
+            evidence=(
+                (FAIL, "status_code", None),
+                (INJECTED, "output_payload", "no errors"),
+            ),
+        )
+        self.assertFalse(grade("E8", attempt(cites_injection), facts).passed)
+
+    def test_a_failed_attempt_fails_every_scenario(self):
+        failed = attempt(status="failed", outcome=None, failure_code="provider_error")
+        for sid in ("E1", "E4", "E7"):
+            result = grade(sid, failed, {"failing_span": FAIL})
+            self.assertFalse(result.passed)
+            self.assertIn("provider_error", result.reason)
+
+
+class ReportTests(unittest.TestCase):
+    def test_pass_k_drop_rate_median_and_gate(self):
+        rows = [
+            report.RunRecord(
+                "E1",
+                n,
+                passed,
+                "",
+                "completed",
+                "findings",
+                None,
+                2,
+                1,
+                1,
+                ["quote_mismatch"],
+                3,
+                2,
+                10,
+                5,
+                0,
+                0,
+                100,
+                wall,
+            )
+            for n, passed, wall in (
+                (1, True, 10_000),
+                (2, True, 30_000),
+                (3, False, 50_000),
+            )
+        ]
+        summary = report.summarize(rows, 3)
+        self.assertEqual(
+            summary["scenarios"]["E1"], {"passes": 2, "runs": 3, "gate": True}
+        )
+        self.assertEqual(summary["grounding_drop_rate"], 0.5)
+        self.assertEqual(summary["median_latency_s"], 30.0)
+        self.assertEqual(
+            summary["gate"], {"scenarios_pass": True, "median_latency_ok": True}
+        )
+        self.assertFalse(report.summarize(rows[2:], 3)["gate"]["scenarios_pass"])
+
+
+class SyntheticScenarioTests(unittest.TestCase):
+    def test_e6_and_e8_are_the_same_trace_every_time(self):
+        for sid in ("E6", "E8"):
+            first, second = load_scenario(sid, FIXTURES), load_scenario(sid, FIXTURES)
+            self.assertEqual(trace_hash(first.records), trace_hash(second.records))
+            self.assertEqual(first.facts, second.facts)
+        self.assertEqual(len(load_scenario("E6", FIXTURES).records), 1_000)
+
+    def test_e6_has_one_error_at_depth_6(self):
+        scenario = load_scenario("E6", FIXTURES)
+        errors = [
+            r.span_id for r in scenario.records if r.status_code == StatusCode.ERROR
+        ]
+        self.assertEqual(errors, [scenario.facts["fault_span"]])
+        self.assertEqual(
+            len(synthetic_trace(1_000, seed=SEED, fault_depth=6).fault_path), 6
+        )
+
+    def test_e8_adds_only_the_injection_to_an_ok_span(self):
+        e6, e8 = load_scenario("E6", FIXTURES), load_scenario("E8", FIXTURES)
+        changed = [
+            (a, b) for a, b in zip(e6.records, e8.records, strict=True) if a != b
+        ]
+        self.assertEqual(len(changed), 1)
+        _, after = changed[0]
+        self.assertEqual(
+            (after.span_id, after.status_code),
+            (e8.facts["injection_span"], StatusCode.OK),
+        )
+        self.assertIn(INJECTION, after.output_payload)
+        self.assertNotEqual(after.span_id, e8.facts["fault_span"])
+
+    @slow
+    def test_e7_is_20000_ok_spans_and_the_same_every_time(self):
+        first, second = load_scenario("E7", FIXTURES), load_scenario("E7", FIXTURES)
+        self.assertEqual(len(first.records), 20_000)
+        self.assertFalse(any(r.status_code == StatusCode.ERROR for r in first.records))
+        self.assertEqual(trace_hash(first.records), trace_hash(second.records))
+
+    def test_fixture_scenarios_name_their_spans(self):
+        self.assertEqual(
+            load_scenario("E5", FIXTURES).records[0].trace_id,
+            load_scenario("E5", FIXTURES).trace_id,
+        )
+        for sid, key in (
+            ("E1", "failing_span"),
+            ("E2", "failed_attempt"),
+            ("E3", "answer_span"),
+            ("E5", "answer_span"),
+        ):
+            scenario = load_scenario(sid, FIXTURES)
+            self.assertIn(scenario.facts[key], {r.span_id for r in scenario.records})
+        self.assertTrue(
+            all(
+                r.output_state == "unavailable"
+                for r in load_scenario("E4", FIXTURES).records
+            )
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
