@@ -124,11 +124,11 @@ function Details({ attempt, repository, spanName }) {
 }
 
 // A finished attempt: the verdict with the most important finding, the other findings and the details.
-function Result({ attempt, repository, spanName, openSpan, retry }) {
+function Result({ attempt, tree, repository, spanName, openSpan, retry }) {
   const headline = verdict(attempt)
   const [top, ...others] = sortFindings(attempt.findings)
   const failed = attempt.state === 'Failed'
-  const counts = failed ? null : headlineText(headlineCounts(attempt.findings))
+  const counts = failed ? null : headlineText(headlineCounts(attempt.findings, tree))
   return <>
     {counts && <p className="investigation-counts" data-testid="investigation-counts">{counts}</p>}
     {failed ? <div className="investigation-failed"><div role="alert"><Summary {...headline}/></div>{retry && <button type="button" className="button small" onClick={retry}>Retry</button>}</div>
@@ -143,7 +143,7 @@ function Result({ attempt, repository, spanName, openSpan, retry }) {
 }
 
 // What the panel says about the investigation, by its state.
-function Body({ investigation, repository, spanName, openSpan }) {
+function Body({ investigation, tree, repository, spanName, openSpan }) {
   const { data, attempt, busy, error, reread, connected, provider, working, since, stalled, limitMinutes, checkAgain, investigate } = investigation
   if (working) return <div className="investigation-progress">
     <h2 role="status">Investigating…</h2>
@@ -153,7 +153,7 @@ function Body({ investigation, repository, spanName, openSpan }) {
   if (stalled) return <div role="alert"><p>The investigation is still running after {limitMinutes} minutes. This page stopped checking.</p><button type="button" className="button small" onClick={checkAgain}>Check again</button></div>
   if (busy) return <p role="status">Loading investigation…</p>
   if (error) return <div role="alert"><p>{error}</p><button type="button" className="button small" onClick={reread}>Retry investigation read</button></div>
-  if (attempt && ['Completed', 'Failed'].includes(data.state)) return <Result key={attempt.id} attempt={attempt} repository={repository} spanName={spanName} openSpan={openSpan} retry={connected ? investigate : null}/>
+  if (attempt && ['Completed', 'Failed'].includes(data.state)) return <Result key={attempt.id} attempt={attempt} tree={tree} repository={repository} spanName={spanName} openSpan={openSpan} retry={connected ? investigate : null}/>
   return <>
     <h2>{data?.state === 'Not requested' ? 'Not investigated yet' : `Investigation ${String(data?.state || 'unavailable').toLowerCase()}`}</h2>
     {connected ? <button type="button" className="button small" onClick={investigate}>Investigate</button> : <p className="investigation-subline">Requesting an investigation is not connected here.</p>}
@@ -163,7 +163,7 @@ function Body({ investigation, repository, spanName, openSpan }) {
 // The right-hand Investigation panel of a trace. `openSpan(id, cite)` selects a span in the tree and
 // opens the inspector; `cite` ({ field, key, eventIndex, quote }) also shows and highlights the cited place.
 // `focusKey` changes whenever the panel is opened on purpose, which moves focus into it.
-export default function InvestigationPanel({ investigation, repository, labels, openSpan, close, hidden = false, focusKey = 0 }) {
+export default function InvestigationPanel({ investigation, repository, labels, tree, openSpan, close, hidden = false, focusKey = 0 }) {
   const { data, working, stalled, busy, connected, investigate, requestError } = investigation
   const panel = useRef(null)
   useEffect(() => { if (focusKey) panel.current?.focus({ preventScroll: true }) }, [focusKey])
@@ -177,7 +177,7 @@ export default function InvestigationPanel({ investigation, repository, labels, 
     </header>
     <div className="investigation-panel-body">
       {requestError && <p className="investigation-alert" role="alert">{requestError}</p>}
-      <Body investigation={investigation} repository={repository} spanName={spanName} openSpan={openSpan}/>
+      <Body investigation={investigation} tree={tree} repository={repository} spanName={spanName} openSpan={openSpan}/>
     </div>
   </section>
 }
