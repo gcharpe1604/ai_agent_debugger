@@ -19,6 +19,7 @@
 
 /* A finding: the sentence with its icon, then Where and Proof as rows that open the trace. */
 .finding, .related-findings { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+.investigation-counts { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .finding-summary { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; }
 .finding-summary .status-label { align-items: flex-start; padding-top: 3px; }
 .investigation-panel .finding-summary h3 { margin: 0; font-size: var(--text-base); line-height: var(--leading); font-weight: var(--weight-semibold); }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { effortLine, findingKind, findingSummary, limitationList, rejectedLine, sortFindings, spanPriorities, summarize, verdict } from './investigationModel.js'
+import { effortLine, findingKind, findingSummary, headlineCounts, headlineText, limitationList, rejectedLine, sortFindings, spanPriorities, summarize, verdict } from './investigationModel.js'
 
 const finding = (claimType, priority, more = {}) => ({ id: `${claimType}-${priority}`, claimType, priority, limitations: [], ...more })
 const completed = (findings, more = {}) => ({ state: 'Completed', outcome: 'findings', findings, ...more })
@@ -66,5 +66,30 @@ describe('panel model', () => {
     expect(effortLine({ turns: 1, toolCalls: 2, tokens: 8420 })).toBe('1 turn · 2 tool calls · 8.4k tokens')
     expect(effortLine({ turns: 3, toolCalls: 1, tokens: 0 })).toBe('3 turns · 1 tool call')
     expect([rejectedLine(0), rejectedLine(1), rejectedLine(2)]).toEqual(['no claims rejected', '1 claim rejected', '2 claims rejected'])
+  })
+})
+
+describe('headline counts', () => {
+  const failure = n => finding('observed_failure', 'HIGH', { id: `f${n}` })
+  const related = n => finding('suspected_origin', 'MEDIUM', { id: `r${n}` })
+  const expected = {
+    '0,0': null, '0,1': 'No failures · 1 related', '0,2': 'No failures · 2 related',
+    '1,0': '1 failure', '1,1': '1 failure · 1 related', '1,2': '1 failure · 2 related',
+    '2,0': '2 failures', '2,1': '2 failures · 1 related', '2,2': '2 failures · 2 related',
+  }
+  for (const [key, text] of Object.entries(expected)) {
+    const [f, r] = key.split(',').map(Number)
+    it(`${f} failures and ${r} related -> ${text}`, () => {
+      const list = [...Array.from({ length: f }, (_, i) => failure(i)), ...Array.from({ length: r }, (_, i) => related(i))]
+      expect(headlineCounts(list)).toEqual({ failures: f, related: r })
+      expect(headlineText(headlineCounts(list))).toBe(text)
+    })
+  }
+  it('a recovered retry alone is related (TOOL-07)', () => {
+    expect(headlineText(headlineCounts([finding('recovered_failure', 'LOW')]))).toBe('No failures · 1 related')
+  })
+  it('a Low observed failure is related; Medium inconsistency is a failure', () => {
+    expect(headlineCounts([finding('observed_failure', 'LOW'), finding('inconsistency', 'MEDIUM')])).toEqual({ failures: 1, related: 1 })
+    expect(headlineCounts([finding('completeness', 'HIGH')])).toEqual({ failures: 0, related: 1 })
   })
 })
