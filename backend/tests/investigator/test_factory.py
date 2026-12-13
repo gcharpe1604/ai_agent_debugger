@@ -13,30 +13,12 @@ from agent_debugger_api.investigator.factory import (
     ProviderNotConfigured,
     ScriptedReader,
     loop_provider_from_env,
-    mode_from_env,
 )
 from agent_debugger_api.investigator.grounding import PAYLOAD_LIMITATION
 from agent_debugger_api.investigator.provider import ToolLoopProvider
 from agent_debugger_api.trace_writer.content_hash import content_hash
 from tests.contracts.factories import PROJECT_A, TRACE_1
 from tests.investigator.factories import RESERVE, failed_tool_trace, retry_trace, sid
-
-class ModeTests(unittest.TestCase):
-    def test_agent_is_the_default_and_single_is_chosen_by_name(self):
-        self.assertEqual(mode_from_env({}), "agent")
-        self.assertEqual(mode_from_env({"INVESTIGATOR_MODE": ""}), "agent")
-        self.assertEqual(mode_from_env({"INVESTIGATOR_MODE": " Single "}), "single")
-        self.assertEqual(mode_from_env({"INVESTIGATOR_MODE": "AGENT"}), "agent")
-
-    def test_another_mode_is_refused_without_repeating_it(self):
-        with self.assertRaises(ProviderNotConfigured) as raised:
-            mode_from_env({"INVESTIGATOR_MODE": "secret-value"})
-        self.assertNotIn("secret-value", str(raised.exception))
-
-    def test_the_process_environment_is_read_when_none_is_given(self):
-        with mock.patch.dict("os.environ", {"INVESTIGATOR_MODE": "single"}, clear=True):
-            self.assertEqual(mode_from_env(), "single")
-
 
 class LoopProviderTests(unittest.TestCase):
     def test_scripted_is_the_default(self):

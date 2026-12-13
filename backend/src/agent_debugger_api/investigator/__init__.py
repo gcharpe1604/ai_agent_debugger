@@ -11,10 +11,11 @@ empty and unused (proposal C12).
     tools.py      read-only tools over the index: schemas, handlers, result cap, dedup
     ledger.py     what the tools returned: spans seen and exact texts, for grounding
     schema.py     structured output of the model (§5), and the same as the submit_findings tool
-    provider.py   provider ports and scripted stubs (§7): single call, and one turn of a tool loop
+    provider.py   tool-loop provider port, neutral types and a scripted stub
     prompts.py    fixed instructions of the tool loop
-    loop.py       tool loop: turns, budgets, stop reasons, forced submit (not wired into the engine yet)
+    loop.py       tool loop: turns, budgets, stop reasons, forced submit
     attempts.py   analysis attempt record and store port
-    engine.py     attempt lifecycle (§2)
+    engine_agent.py  attempt lifecycle on the tool loop
+    aws.py        bedrock-runtime client and AWS error kinds
     grounding.py  grounding rules (§6): signatures only, written by the user
 """

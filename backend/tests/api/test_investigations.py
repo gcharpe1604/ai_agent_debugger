@@ -22,7 +22,6 @@ import unittest
 from unittest import mock
 from uuid import uuid4
 
-from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 from agent_debugger_api.api.routes import investigations
@@ -31,18 +30,15 @@ from agent_debugger_api.api.routes.investigations import (
     DAY_NS,
     get_attempt_store,
     get_investigator_provider,
-    get_mode,
 )
 from agent_debugger_api.auth.deps import current_user
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
 from agent_debugger_api.ingest.settings import DEFAULT_PROJECT_ID
 from agent_debugger_api.investigator.attempts import AnalysisAttempt, InMemoryAttemptStore
-from agent_debugger_api.investigator.bedrock_provider import BedrockProvider
 from agent_debugger_api.investigator.factory import NO_MODEL
 from agent_debugger_api.investigator.grounding import PAYLOAD_LIMITATION
 from agent_debugger_api.investigator.provider import (
     ProviderError,
-    ScriptedProvider,
     ScriptedToolLoopProvider,
 )
 from agent_debugger_api.main import app
@@ -111,8 +107,6 @@ class Gated:
 
 
 class RouteCase(unittest.TestCase):
-    mode = "agent"
-
     def setUp(self):
         self.store = InMemoryTraceStore(content_hash)
         self.store.insert_spans(stored_trace())
@@ -121,7 +115,6 @@ class RouteCase(unittest.TestCase):
         app.dependency_overrides[get_trace_store] = lambda: self.store
         app.dependency_overrides[get_attempt_store] = lambda: self.attempts
         app.dependency_overrides[get_investigator_provider] = lambda: self.provider
-        app.dependency_overrides[get_mode] = lambda: self.mode
         self.user = make_user(project_id=DEFAULT_PROJECT_ID)
         app.dependency_overrides[current_user] = lambda: self.user
         self.addCleanup(app.dependency_overrides.clear)
@@ -513,7 +506,7 @@ class FailureTests(RouteCase):
 
 
 class ProviderConfigTests(unittest.TestCase):
-    """The real mode and provider dependencies: read from the environment."""
+    """The real provider dependency: read from the environment."""
 
     def setUp(self):
         self.store = InMemoryTraceStore(content_hash)
@@ -605,90 +598,19 @@ class ProviderConfigTests(unittest.TestCase):
         self.assertEqual(body["status"], "completed")
         gate.wait.assert_called_once_with()
 
-    def test_a_bad_provider_or_mode_is_503_without_echoing_it(self):
-        for setting in ("INVESTIGATOR_PROVIDER", "INVESTIGATOR_MODE"):
-            with self.subTest(setting), mock.patch.dict(os.environ, {setting: "secret-setting-value"}, clear=True):
-                app.state._state.pop("investigator_provider", None)
-                response = self.client.post(BASE)
-                self.assertEqual(response.status_code, 503)
-                self.assertNotIn("secret-setting-value", response.text)
+    def test_a_bad_provider_is_503_without_echoing_it(self):
+        with mock.patch.dict(os.environ, {"INVESTIGATOR_PROVIDER": "secret-setting-value"}, clear=True):
+            response = self.client.post(BASE)
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("secret-setting-value", response.text)
         self.assertEqual(self.attempts.history, [])
 
-    def test_single_mode_names_its_own_provider(self):
-        with mock.patch.dict(os.environ, {"INVESTIGATOR_MODE": "single"}, clear=True):
-            scripted = self.client.get("/api/v1/projects/default/investigator").json()
-        self.assertEqual(scripted, {"kind": "scripted", "name": "stub-scripted", "model_id": "scripted-1", "region": None})
-        env = {"INVESTIGATOR_MODE": "single", "INVESTIGATOR_PROVIDER": "bedrock", "BEDROCK_MODEL_ID": "m", "AWS_REGION": "eu-west-1"}
-        with mock.patch.dict(os.environ, env, clear=True):
-            app.state._state.pop("investigator_provider", None)
-            body = self.client.get("/api/v1/projects/default/investigator").json()
-        self.assertEqual(body, {"kind": "bedrock", "name": "bedrock", "model_id": "m", "region": "eu-west-1"})
-
-    def test_the_provider_is_rebuilt_when_the_mode_changes(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
-            agent = self.client.get("/api/v1/projects/default/investigator").json()
-        with mock.patch.dict(os.environ, {"INVESTIGATOR_MODE": "single"}, clear=True):
-            single = self.client.get("/api/v1/projects/default/investigator").json()
-        self.assertEqual((agent["name"], single["name"]), ("stub-scripted-loop", "stub-scripted"))
-
-
-class SingleModeTests(RouteCase):
-    """INVESTIGATOR_MODE=single: the one-call path, still reachable through the same routes."""
-
-    mode = "single"
-
-    def setUp(self):
-        super().setUp()
-        self.provider = ScriptedProvider([output_dict(grounded())], repeat_last=True)
-
-    def test_post_answers_202_and_the_attempt_is_already_finished(self):
-        response = self.post()
-        self.assertEqual(response.status_code, 202)
-        body = self.client.get(f"{ATTEMPTS}/{response.json()['attempt_id']}").json()
-        self.assertEqual((body["mode"], body["status"], body["outcome"], body["provider_calls"]), ("direct", "completed", "findings", 1))
-        self.assertEqual(body["provider"], {"kind": "scripted", "name": "stub-scripted", "model_id": "scripted-1", "region": None})
-        status_ref, payload_ref = body["findings"][0]["evidence"]
-        self.assertEqual((status_ref["span_id"], status_ref["field"], status_ref["cited_value"]), (sid(RESERVE), "status_code", "ERROR"))
-        self.assertEqual((payload_ref["field"], payload_ref["quote"]), ("input_payload", QUOTE))
-        self.assertIn(QUOTE, payload_ref["cited_value"])  # the analyzed value, as grounding checked it
-        self.assertNotIn("snapshot_json", body)
-        self.assertEqual(len(body["snapshot_hash"]), 64)
-        self.assertEqual(self.client.get(BASE + "/latest").json(), body)
-        self.assertEqual(self.client.get(f"{ATTEMPTS}/{body['attempt_id']}/steps").json()["steps"], [])
-
-    def test_a_fabricated_span_is_reported_as_a_rejection_code(self):
-        self.provider = ScriptedProvider([output_dict(finding(suspicious_span_id=sid(99), evidence=[evidence(99)]))])
-        body = self.client.get(f"{ATTEMPTS}/{self.post().json()['attempt_id']}").json()
-        self.assertEqual((body["status"], body["outcome"], body["findings"]), ("completed", "insufficient_evidence", []))
-        self.assertEqual((body["rejected"], body["candidate_count"]), ([{"candidate_index": 0, "code": "unknown_span"}], 1))
-
-    def test_bedrock_attempts_name_the_provider_model_and_region(self):
-        client = mock.Mock()
-        client.converse.side_effect = ClientError({"Error": {"Code": "ThrottlingException", "Message": SECRET}}, "Converse")
-        self.provider = BedrockProvider("us.example.model-v1:0", "us-east-1", client=client)
-        response = self.client.get(f"{ATTEMPTS}/{self.post().json()['attempt_id']}")
-        body = response.json()
-        self.assertEqual(body["provider"], {"kind": "bedrock", "name": "bedrock", "model_id": "us.example.model-v1:0", "region": "us-east-1"})
-        self.assertEqual((body["status"], body["failure_code"], body["failure_detail"], body["provider_calls"]), ("failed", "provider_error", "rate_limited", 2))
-        self.assertNotIn("sk-synthetic", response.text)
-
-    def test_the_caps_and_the_slot_apply_here_too(self):
-        self.assertTrue(investigations.RUNNING.acquire(blocking=False))
-        try:
-            response = self.post()
-        finally:
-            investigations.RUNNING.release()
-        self.assertEqual((response.status_code, response.json()["detail"]["reason"]), (429, "busy"))
-        self.assertEqual(self.provider.requests, [])
-        with mock.patch.dict(os.environ, {"INVESTIGATOR_DAILY_USER_LIMIT": "1"}):
-            self.assertEqual(self.post().status_code, 202)
-            self.assertEqual(self.post().json()["detail"]["reason"], "user_daily_limit")
-
-    def test_the_slot_is_released_when_the_engine_raises(self):
-        with mock.patch.object(investigations.Investigator, "investigate", side_effect=RuntimeError("engine bug")):
-            with self.assertRaises(RuntimeError):
-                self.post()
-        self.assertEqual(self.post().status_code, 202)
+    def test_a_stray_investigator_mode_is_ignored(self):
+        for value in ("single", "secret-setting-value"):
+            with self.subTest(value), mock.patch.dict(os.environ, {"INVESTIGATOR_MODE": value}, clear=True):
+                app.state._state.pop("investigator_provider", None)
+                body = self.finished(self.client.post(BASE))
+            self.assertEqual((body["mode"], body["status"]), ("bounded_read_only", "completed"))
 
 
 class SameTickTests(unittest.TestCase):

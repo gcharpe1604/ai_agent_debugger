@@ -14,7 +14,7 @@ from agent_debugger_api.config import get_investigator_settings
 from agent_debugger_api.ingest.kafka_publisher import KafkaSpanPublisher
 from agent_debugger_api.ingest.settings import get_ingest_settings
 from agent_debugger_api.investigator import attempt_store_pg
-from agent_debugger_api.investigator.factory import loop_provider_from_env, mode_from_env
+from agent_debugger_api.investigator.factory import loop_provider_from_env
 from agent_debugger_api.investigator.warmup import WarmUpGate
 from agent_debugger_api.traces.read_store import LazyReadStore
 
@@ -54,13 +54,11 @@ def start_investigator_warm_up(app: FastAPI) -> WarmUpGate | None:
     try:
         if get_investigator_settings().investigator_provider.strip().lower() not in ("bedrock", "anthropic"):
             return None
-        if mode_from_env() != "agent":
-            return None
         provider = loop_provider_from_env()
     except Exception as error:
         logger.warning("investigator warm-up skipped: %s", type(error).__name__)
         return None
-    app.state.investigator_provider = ("agent", provider)
+    app.state.investigator_provider = provider
     gate = app.state.investigator_warm_up = WarmUpGate(provider)
     gate.start()
     return gate

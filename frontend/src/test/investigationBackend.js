@@ -31,7 +31,7 @@ export const scripted = { kind: 'scripted', name: 'stub-scripted', model_id: 'sc
 export const bedrock = { kind: 'bedrock', name: 'bedrock', model_id: 'us.example.model-v1:0', region: 'us-east-1' }
 export const ID = '7f000000-0000-4000-8000-000000000001'
 export const CITED = '{"tool":"reserve_inventory","arguments":{"quantity":0}}'
-// An attempt of the single-call path (INVESTIGATOR_MODE=single): the analyzed value comes with each citation.
+// An attempt of the removed single-call path (mode 'direct'): the analyzed value comes with each citation.
 export function attempt(overrides = {}) {
   return {
     attempt_id: ID, project: 'default', trace_id: traceId, mode: 'direct', status: 'completed', outcome: 'findings',

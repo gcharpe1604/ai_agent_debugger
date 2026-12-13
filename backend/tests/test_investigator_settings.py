@@ -13,7 +13,7 @@ from fastapi import FastAPI
 
 from agent_debugger_api import config, main
 from agent_debugger_api.config import PROJECT_ROOT, InvestigatorSettings, get_investigator_settings
-from agent_debugger_api.investigator import anthropic_messages, bedrock_converse, bedrock_provider, factory
+from agent_debugger_api.investigator import anthropic_messages, bedrock_converse, factory
 from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
 
 KEY = "sk-ant-test-not-a-real-key"
@@ -56,7 +56,7 @@ class SourceTests(SettingsCase):
 
     def test_defaults_without_a_file_or_environment(self):
         settings = get_investigator_settings()
-        self.assertEqual((settings.investigator_mode, settings.investigator_provider), ("agent", "scripted"))
+        self.assertEqual(settings.investigator_provider, "scripted")
         self.assertEqual(
             (settings.investigator_max_concurrent, settings.investigator_daily_user_limit, settings.investigator_daily_global_limit),
             (1, 20, 200),
@@ -65,16 +65,22 @@ class SourceTests(SettingsCase):
 
     def test_every_setting_only_in_the_file_is_used(self):
         values = {
-            "INVESTIGATOR_MODE": "single", "INVESTIGATOR_PROVIDER": "bedrock", "INVESTIGATOR_MODEL_ID": "m",
+            "INVESTIGATOR_PROVIDER": "bedrock", "INVESTIGATOR_MODEL_ID": "m",
             "INVESTIGATOR_MAX_CONCURRENT": "3", "INVESTIGATOR_DAILY_USER_LIMIT": "4",
             "INVESTIGATOR_DAILY_GLOBAL_LIMIT": "5", "INVESTIGATOR_MAX_ATTEMPTS": "6",
-            "BEDROCK_MODEL_ID": "b", "AWS_REGION": "eu-west-1", "AWS_PROFILE": "p", **SECRETS,
+            "AWS_REGION": "eu-west-1", "AWS_PROFILE": "p", **SECRETS,
         }  # fmt: skip
         self.assertEqual({name.lower() for name in values}, set(InvestigatorSettings.model_fields))
         self.dotenv(**values)
         self.assertEqual(dict(get_investigator_settings().environ()), values)
-        self.assertEqual(factory.mode_from_env(), "single")
         self.assertEqual(InMemoryAttemptStore().max_attempts, 6)
+
+    def test_a_stray_investigator_mode_is_ignored(self):
+        self.dotenv(INVESTIGATOR_MODE="single")
+        os.environ["INVESTIGATOR_MODE"] = "anything"
+        settings = get_investigator_settings()
+        self.assertNotIn("INVESTIGATOR_MODE", settings.environ())
+        self.assertIsInstance(factory.loop_provider_from_env(), factory.ScriptedReader)
 
     def test_the_environment_overrides_the_file_also_with_an_empty_value(self):
         self.dotenv(INVESTIGATOR_PROVIDER="anthropic", ANTHROPIC_API_KEY=KEY, INVESTIGATOR_DAILY_USER_LIMIT="4")
@@ -108,14 +114,13 @@ class ProviderTests(SettingsCase):
         self.assertEqual(factory.loop_provider_from_env()._client.api_key, "other-key")
 
     def test_aws_settings_only_in_the_file_reach_boto3(self):
-        for mode, model in (("agent", "INVESTIGATOR_MODEL_ID"), ("single", "BEDROCK_MODEL_ID")):
-            with self.subTest(mode), mock.patch.dict(os.environ):
+        for model in ("INVESTIGATOR_MODEL_ID",):
+            with mock.patch.dict(os.environ):
                 self.dotenv(
                     INVESTIGATOR_PROVIDER="bedrock", AWS_REGION="us-west-2",
                     AWS_BEARER_TOKEN_BEDROCK=SECRETS["AWS_BEARER_TOKEN_BEDROCK"], **{model: "m"},
                 )  # fmt: skip
-                build = factory.loop_provider_from_env if mode == "agent" else factory.provider_from_env
-                provider = build()
+                provider = factory.loop_provider_from_env()
                 self.assertEqual((provider.model_id, provider.region), ("m", "us-west-2"))
                 sent = []
 
@@ -143,8 +148,6 @@ class ProviderTests(SettingsCase):
         factory.loop_provider_from_env()
         with mock.patch.object(bedrock_converse, "make_client", return_value=object()):
             factory.loop_provider_from_env({"INVESTIGATOR_PROVIDER": "bedrock", "AWS_REGION": "us-west-2"})
-        with mock.patch.object(bedrock_provider, "make_client", return_value=object()):
-            factory.provider_from_env({"INVESTIGATOR_PROVIDER": "bedrock", "BEDROCK_MODEL_ID": "m", "AWS_REGION": "us-west-2"})
         self.assertEqual(dict(os.environ), before)
 
     def test_the_warm_up_starts_for_a_provider_only_in_the_file(self):
@@ -152,8 +155,7 @@ class ProviderTests(SettingsCase):
         app = FastAPI()
         with mock.patch.object(main, "WarmUpGate") as gate:
             self.assertIs(main.start_investigator_warm_up(app), gate.return_value)
-        mode, provider = app.state.investigator_provider
-        self.assertEqual(mode, "agent")
+        provider = app.state.investigator_provider
         self.assertIsInstance(provider, anthropic_messages.AnthropicToolLoopProvider)
 
 

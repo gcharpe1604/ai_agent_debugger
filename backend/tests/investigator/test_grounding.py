@@ -10,7 +10,7 @@ import unittest
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
 from agent_debugger_api.investigator import grounding
 from agent_debugger_api.investigator.grounding import PAYLOAD_LIMITATION, GroundingReportEntry
-from agent_debugger_api.investigator.schema import CandidateFinding, EvidenceRef, InvestigatorOutput
+from agent_debugger_api.investigator.schema import CandidateFinding, EvidenceRef, InvestigatorOutput, parse_output
 from agent_debugger_api.investigator.snapshot import PayloadView, SnapshotLimits, build_snapshot
 from agent_debugger_api.trace_writer.content_hash import content_hash
 from tests.contracts.factories import PROJECT_A, TRACE_1, TRACE_2
@@ -30,6 +30,7 @@ from tests.investigator.factories import (
     failed_tool_trace,
     finding,
     output,
+    output_dict,
     retry_trace,
     sid,
     snapshot_of,
@@ -846,6 +847,45 @@ class CitedValueTests(unittest.TestCase):
         self.assertTrue(value.endswith("T" * 400))
         self.assertIn("5000 chars omitted", value)
         self.assertNotIn("M", value)
+
+
+class SnapshotPipelineTests(unittest.TestCase):
+    """Snapshot -> parse_output -> ground, end to end on a stored trace (formerly the
+    single-call engine's RealGroundingTests, ported when that engine was removed)."""
+
+    def ground(self, records, raw):
+        traces = InMemoryTraceStore(content_hash)
+        traces.insert_spans(records)
+        snapshot = build_snapshot(traces.get_trace(PROJECT_A, TRACE_1), PROJECT_A, TRACE_1)
+        return grounding.ground(snapshot, parse_output(raw))
+
+    def test_a_grounded_finding_is_kept_with_an_empty_report(self):
+        result = self.ground(failed_tool_trace(), output_dict(finding()))
+        self.assertEqual((result.outcome, result.has_failure_findings), ("findings", True))
+        (kept,) = result.findings
+        self.assertEqual((kept.suspicious_span_id, kept.claim_type, kept.priority), (sid(RESERVE), "observed_failure", "HIGH"))
+        self.assertEqual(result.report, ())
+
+    def test_a_fabricated_span_id_is_rejected_and_nothing_is_kept(self):
+        fabricated = finding(suspicious_span_id=sid(99), evidence=[evidence(99)])
+        result = self.ground(failed_tool_trace(), output_dict(fabricated))
+        self.assertEqual((result.outcome, result.findings, result.has_failure_findings), ("insufficient_evidence", (), False))
+        self.assertEqual(result.report, (GroundingReportEntry(candidate_index=0, code="unknown_span", kept=False),))
+
+    def test_a_recovered_retry_flagged_high_becomes_a_low_recovered_failure(self):
+        flagged = finding(category="tool_failure", priority="HIGH", suspicious_span_id=sid(PAY_1), evidence=[evidence(PAY_1)])
+        result = self.ground(retry_trace("ERROR", "OK"), output_dict(flagged))
+        self.assertEqual(result.outcome, "findings")
+        (kept,) = result.findings
+        self.assertEqual((kept.claim_type, kept.category, kept.priority), ("recovered_failure", "recovered_retry", "LOW"))
+        self.assertEqual(result.report, (GroundingReportEntry(candidate_index=0, code="clamped_recovered_retry", kept=True),))
+        self.assertFalse(result.has_failure_findings)
+
+    def test_no_issue_found_on_a_metadata_only_trace_carries_the_payload_limitation(self):
+        result = self.ground(failed_tool_trace(payloads=False), output_dict())
+        self.assertEqual((result.outcome, result.findings, result.has_failure_findings), ("no_issue_found", (), False))
+        self.assertIn(PAYLOAD_LIMITATION, result.limitations)
+        self.assertEqual(result.report, ())
 
 
 if __name__ == "__main__":

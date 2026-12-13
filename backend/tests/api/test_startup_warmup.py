@@ -54,14 +54,14 @@ class StartupWarmUpTests(unittest.TestCase):
             gate = main.start_investigator_warm_up(app)
         self.addCleanup(gate.stop)
         self.assertTrue(gate.wait(5))
-        _, provider = app.state.investigator_provider
+        provider = app.state.investigator_provider
         self.assertIsInstance(provider, anthropic_messages.AnthropicToolLoopProvider)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["tool_choice"], {"type": "tool", "name": SUBMIT_FINDINGS})
         self.assertEqual(calls[0]["thinking"], {"type": "disabled"})
 
-    def test_nothing_starts_for_the_scripted_provider_or_the_single_call_mode(self):
-        for values in ({}, {"INVESTIGATOR_PROVIDER": "scripted"}, {"INVESTIGATOR_PROVIDER": "bedrock", "INVESTIGATOR_MODE": "single"}):
+    def test_nothing_starts_for_the_scripted_provider(self):
+        for values in ({}, {"INVESTIGATOR_PROVIDER": "scripted"}):
             with self.subTest(values), env(**values), mock.patch.object(bedrock_converse, "make_client") as make_client:
                 app = FastAPI()
                 self.assertIsNone(main.start_investigator_warm_up(app))
@@ -77,8 +77,7 @@ class StartupWarmUpTests(unittest.TestCase):
             gate = main.start_investigator_warm_up(app)  # returns while the call is still waiting
         self.addCleanup(lambda: (gate.stop(), client.release.set()))
         self.assertIs(app.state.investigator_warm_up, gate)
-        mode, provider = app.state.investigator_provider
-        self.assertEqual(mode, "agent")
+        provider = app.state.investigator_provider
         self.assertIsInstance(provider, BedrockToolLoopProvider)
         self.assertEqual(provider.region, "us-west-2")
         self.assertFalse(gate.wait(0))  # an investigation started now would wait
@@ -93,7 +92,6 @@ class StartupWarmUpTests(unittest.TestCase):
     def test_a_provider_that_cannot_be_built_is_logged_by_type_and_the_app_still_starts(self):
         for values, failure in (
             ({"INVESTIGATOR_PROVIDER": "bedrock"}, ValueError("secret-setting-value")),
-            ({"INVESTIGATOR_PROVIDER": "bedrock", "INVESTIGATOR_MODE": "secret-setting-value"}, None),
         ):
             with self.subTest(values), env(**values), mock.patch.object(
                 bedrock_converse, "make_client", side_effect=failure

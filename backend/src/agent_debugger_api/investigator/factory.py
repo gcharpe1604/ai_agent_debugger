@@ -1,17 +1,11 @@
 """Pick the investigator provider from the settings (`config.InvestigatorSettings`: environment, then `.env`).
 
-    INVESTIGATOR_MODE      agent (default) | single
-    INVESTIGATOR_PROVIDER  agent:  scripted (default) | anthropic | bedrock
-                           single: scripted (default) | bedrock
+    INVESTIGATOR_PROVIDER  scripted (default) | anthropic | bedrock
 
-`agent` is the tool loop (`engine_agent.py`); `single` is the one-call path
-(`engine.py`), kept reachable until the loop has passed its evaluation
-(`investigator-agent.md` D11).
-
-`bedrock` means a different adapter in each mode. In `single` it is the
-one-call `bedrock_provider.py`. In `agent` it is the Converse tool-loop adapter
+The investigator is the tool loop (`engine_agent.py`); the one-call path was removed.
+A leftover mode variable from the old setup is ignored. `bedrock` is the Converse tool-loop adapter
 (`bedrock_converse.py`, spec §10.2; model from INVESTIGATOR_MODEL_ID).
-`anthropic` (agent mode only) is the Messages API tool-loop adapter
+`anthropic` is the Messages API tool-loop adapter
 (`anthropic_messages.py`, spec §10.3; key from ANTHROPIC_API_KEY), the
 production provider until Bedrock is enabled on the AWS account.
 """
@@ -23,9 +17,7 @@ from collections.abc import Mapping, Sequence
 
 from ..config import get_investigator_settings
 from .provider import (
-    InvestigatorProvider,
     Message,
-    ScriptedProvider,
     StepResponse,
     ToolCall,
     ToolChoice,
@@ -37,7 +29,7 @@ from .tools import ToolDef
 
 NO_MODEL = "No model was called: INVESTIGATOR_PROVIDER is 'scripted'."
 
-# What the default single-call provider answers to every call: it abstains, and says why.
+# What the default scripted reader submits: it abstains, and says why.
 SCRIPTED_DEFAULT_OUTPUT = {
     "schema_version": 1,
     "verdict": "insufficient_evidence",
@@ -62,29 +54,6 @@ def _export_aws(env: Mapping[str, str]) -> None:
     for name, value in env.items():
         if name.startswith("AWS_"):
             os.environ.setdefault(name, value)
-
-
-def mode_from_env(environ: Mapping[str, str] | None = None) -> str:
-    env = _environ(environ)
-    mode = (env.get("INVESTIGATOR_MODE") or "agent").strip().lower()
-    if mode not in ("agent", "single"):
-        raise ProviderNotConfigured("INVESTIGATOR_MODE must be 'agent' or 'single'")
-    return mode
-
-
-def provider_from_env(environ: Mapping[str, str] | None = None) -> InvestigatorProvider:
-    """The single-call provider."""
-    env = _environ(environ)
-    choice = (env.get("INVESTIGATOR_PROVIDER") or "scripted").strip().lower()
-    if choice == "scripted":
-        return ScriptedProvider([SCRIPTED_DEFAULT_OUTPUT], repeat_last=True)
-    if choice == "bedrock":
-        from .bedrock_provider import BedrockProvider
-
-        if environ is None:
-            _export_aws(env)
-        return BedrockProvider.from_env(env)
-    raise ValueError("INVESTIGATOR_PROVIDER must be 'bedrock' or 'scripted'")
 
 
 class ScriptedReader:
