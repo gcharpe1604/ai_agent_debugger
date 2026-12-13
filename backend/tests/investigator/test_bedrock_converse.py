@@ -362,8 +362,8 @@ class ErrorTests(unittest.TestCase):
                 self.assertIsNone(raised.exception.__cause__)
                 self.assertTrue(raised.exception.__suppress_context__)
 
-    def test_the_single_call_adapter_still_retries_a_model_that_is_not_ready(self):
-        from agent_debugger_api.investigator.bedrock_provider import error_kind
+    def test_the_aws_error_map_still_calls_a_model_that_is_not_ready_unavailable(self):
+        from agent_debugger_api.investigator.aws import error_kind
 
         self.assertEqual(error_kind(client_error("ModelNotReadyException"))[0], "unavailable")
 
@@ -395,7 +395,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual((bedrock.model_id, bedrock.region), (DEFAULT_MODEL_ID, DEFAULT_REGION))
 
     def test_the_model_and_region_come_from_the_environment(self):
-        env = {"INVESTIGATOR_MODEL_ID": " eu.example.model ", "AWS_REGION": "eu-west-1", "BEDROCK_MODEL_ID": "the-single-call-model"}
+        env = {"INVESTIGATOR_MODEL_ID": " eu.example.model ", "AWS_REGION": "eu-west-1"}
         bedrock = BedrockToolLoopProvider.from_env(env, client=FakeClient())
         self.assertEqual((bedrock.model_id, bedrock.region), ("eu.example.model", "eu-west-1"))
 

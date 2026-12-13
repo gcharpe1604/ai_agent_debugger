@@ -2,8 +2,8 @@
 
 Each scenario runs through its agent CLI, the SDK's durable exporter and the real
 POST /api/v1/traces route (in-memory publisher, no Kafka). The published SpanRecords go
-into an InMemoryTraceStore; the real snapshot builder, a ScriptedProvider and the real
-grounding then run through `Investigator`.
+into an InMemoryTraceStore; the real snapshot builder, `parse_output` and the real
+grounding (`grounding.ground` on the snapshot) then judge a scripted model output.
 
 Spans are found by name and `debugger.step`, never by a fixed ID, and quotes are
 checked against the snapshot's own excerpts before they are used, so a test fails
@@ -19,6 +19,7 @@ FactsEchoProvider (47-52) and the scorer (56), which do not exist yet.
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -26,10 +27,9 @@ from show_payload_states import DurableApp
 
 from agent_debugger_api.contracts import PayloadState
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
-from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
-from agent_debugger_api.investigator.engine import Investigator
+from agent_debugger_api.investigator import grounding
 from agent_debugger_api.investigator.grounding import PAYLOAD_LIMITATION, GroundingReportEntry
-from agent_debugger_api.investigator.provider import ScriptedProvider
+from agent_debugger_api.investigator.schema import parse_output
 from agent_debugger_api.investigator.snapshot import build_snapshot
 from agent_debugger_api.trace_writer.content_hash import content_hash
 
@@ -91,12 +91,16 @@ class Scenario:
             "findings": list(findings),
             "limitations": list(limitations),
         }
-        attempts = InMemoryAttemptStore()
-        attempt = Investigator(self.traces, ScriptedProvider([output]), attempts).investigate(
-            self.project_id, self.trace_id
+        result = grounding.ground(self.snapshot, parse_output(output))
+        # The fields the tests read, named as the removed one-call engine stored them.
+        return SimpleNamespace(
+            status="completed",
+            outcome=result.outcome,
+            findings=result.findings,
+            grounding_report=result.report,
+            limitations=result.limitations,
+            has_failure_findings=result.has_failure_findings,
         )
-        assert attempts.get(attempt.attempt_id) == attempt
-        return attempt
 
 
 def ref(span_id, field, quote=None):

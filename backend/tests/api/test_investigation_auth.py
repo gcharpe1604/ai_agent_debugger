@@ -19,7 +19,6 @@ from agent_debugger_api.api.routes.durable_runs import get_trace_store
 from agent_debugger_api.api.routes.investigations import (
     get_attempt_store,
     get_investigator_provider,
-    get_mode,
 )
 from agent_debugger_api.auth.deps import current_user
 from agent_debugger_api.contracts.fakes import InMemoryTraceStore
@@ -74,7 +73,6 @@ class InvestigationAuthorizationTests(PostgresTestCase):
         app.dependency_overrides[get_trace_store] = lambda: self.store
         app.dependency_overrides[get_attempt_store] = attempt_store
         app.dependency_overrides[get_investigator_provider] = lambda: self.provider
-        app.dependency_overrides[get_mode] = lambda: "agent"
         self.addCleanup(app.dependency_overrides.clear)
         self.addCleanup(self.idle)
         self.owner, self.owner_id, self.owner_project = self.account("ada@example.com")

@@ -56,7 +56,7 @@ from agent_debugger_api.investigator.bedrock_converse import (
     error_kind,
     tool_config,
 )
-from agent_debugger_api.investigator.bedrock_provider import make_client
+from agent_debugger_api.investigator.aws import make_client
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator, GroundingTrace
 from agent_debugger_api.investigator.grounding import LedgerEvidence, relation_supported
 from agent_debugger_api.investigator.provider import ToolChoice

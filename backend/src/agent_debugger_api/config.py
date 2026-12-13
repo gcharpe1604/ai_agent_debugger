@@ -37,17 +37,15 @@ class InvestigatorSettings(BaseSettings):
     Credentials are SecretStr, so no repr or log line shows them.
     """
 
-    investigator_mode: str = "agent"
     investigator_provider: str = "scripted"
     investigator_model_id: str = ""  # empty: the adapter's default
     investigator_max_concurrent: int = 1
     investigator_daily_user_limit: int = 20
     investigator_daily_global_limit: int = 200
-    investigator_max_attempts: int = 200  # mode "single" only
+    investigator_max_attempts: int = 200  # InMemoryAttemptStore (tests) only
 
     anthropic_api_key: SecretStr | None = None
 
-    bedrock_model_id: str = ""  # mode "single" only
     aws_region: str = ""
     aws_profile: str = ""
     aws_bearer_token_bedrock: SecretStr | None = None

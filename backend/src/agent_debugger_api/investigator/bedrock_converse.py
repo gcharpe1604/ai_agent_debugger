@@ -58,8 +58,8 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .bedrock_provider import error_kind as _aws_error_kind
-from .bedrock_provider import make_client
+from .aws import error_kind as _aws_error_kind
+from .aws import make_client
 from .provider import (
     Message,
     ProviderError,

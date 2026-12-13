@@ -21,11 +21,8 @@ A refused request creates no attempt. Failed attempts count: they may have cost 
 The exception is an attempt that failed `interrupted` (a server restart stopped it; set at
 API startup, see main.py): it does not count.
 
-INVESTIGATOR_MODE=agent (default) runs the tool loop and keeps attempts in
-PostgreSQL. `single` runs the one-call path (`engine.Investigator`) before it
-answers and keeps attempts in memory, as before; it stays until the loop has
-passed its evaluation. The provider comes from INVESTIGATOR_PROVIDER
-(`investigator/factory.py`), created on first use.
+Attempts run the tool loop and are kept in PostgreSQL. The provider comes from
+INVESTIGATOR_PROVIDER (`investigator/factory.py`), created on first use.
 
 Never returned: text a tool read from the trace beyond the quotes of a kept
 finding (the ledger stays in the database), provider error text, model free
@@ -62,18 +59,11 @@ from agent_debugger_api.contracts.span_record import TraceId
 from agent_debugger_api.db.models import User
 from agent_debugger_api.investigator import grounding
 from agent_debugger_api.investigator.attempt_store_pg import PostgresAttemptStore
-from agent_debugger_api.investigator.attempts import (
-    AnalysisAttempt,
-    AttemptStore,
-    InMemoryAttemptStore,
-)
-from agent_debugger_api.investigator.engine import Investigator
+from agent_debugger_api.investigator.attempts import AnalysisAttempt, AttemptStore
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator
 from agent_debugger_api.investigator.factory import (
     ProviderNotConfigured,
     loop_provider_from_env,
-    mode_from_env,
-    provider_from_env,
 )
 from agent_debugger_api.investigator.loop import StepRecord
 from agent_debugger_api.investigator.snapshot import Snapshot
@@ -98,40 +88,24 @@ def _not_configured() -> HTTPException:
     # The setting's value is not echoed: it could be anything an operator typed.
     return HTTPException(
         status.HTTP_503_SERVICE_UNAVAILABLE,
-        "Investigator provider not configured. Check INVESTIGATOR_MODE and INVESTIGATOR_PROVIDER.",
+        "Investigator provider not configured. Check INVESTIGATOR_PROVIDER.",
     )
 
 
-def get_mode() -> str:
-    """`agent` or `single`, read from INVESTIGATOR_MODE on every request."""
-    try:
-        return mode_from_env()
-    except ProviderNotConfigured:
-        raise _not_configured() from None
+def get_attempt_store(user: User = Depends(current_user)) -> AttemptStore:
+    return PostgresAttemptStore(user.id, user.project_id)
 
 
-def get_attempt_store(
-    request: Request, user: User = Depends(current_user), mode: str = Depends(get_mode)
-) -> AttemptStore:
-    if mode == "agent":
-        return PostgresAttemptStore(user.id, user.project_id)
+def get_investigator_provider(request: Request):
+    """The tool-loop provider, built on first use and kept on the app."""
     state = request.app.state
-    if not hasattr(state, "attempt_store"):
-        state.attempt_store = InMemoryAttemptStore()
-    return state.attempt_store
-
-
-def get_investigator_provider(request: Request, mode: str = Depends(get_mode)):
-    """The provider of the mode: a `ToolLoopProvider` (agent) or an `InvestigatorProvider` (single)."""
-    state = request.app.state
-    cached = getattr(state, "investigator_provider", None)
-    if cached is None or cached[0] != mode:
+    provider = getattr(state, "investigator_provider", None)
+    if provider is None:
         try:
-            provider = loop_provider_from_env() if mode == "agent" else provider_from_env()
-        except (ProviderNotConfigured, ValueError):
+            provider = state.investigator_provider = loop_provider_from_env()
+        except ProviderNotConfigured:
             raise _not_configured() from None
-        cached = state.investigator_provider = (mode, provider)
-    return cached[1]
+    return provider
 
 
 class _OneTrace:
@@ -272,7 +246,6 @@ async def create_investigation(
     trace_id: TraceId,
     request: Request,
     pid: UUID = Depends(project_id),
-    mode: str = Depends(get_mode),
     store: TraceStore = Depends(get_trace_store),
     attempts: AttemptStore = Depends(get_attempt_store),
     provider=Depends(get_investigator_provider),
@@ -293,10 +266,6 @@ async def create_investigation(
             raise _refused("user_daily_limit", user_limit)
         if await _stored(attempts.count_created_since, since) >= global_limit:
             raise _refused("global_daily_limit", global_limit)
-        if mode == "single":
-            engine = Investigator(_OneTrace(trace), provider, attempts)
-            attempt = await run_in_threadpool(engine.investigate, pid, trace_id)
-            return {"attempt_id": str(attempt.attempt_id)}
         agent = AgentInvestigator(_OneTrace(trace), provider, attempts)
         attempt = await _stored(agent.create, pid, trace_id)
         warm_up = getattr(request.app.state, "investigator_warm_up", None)

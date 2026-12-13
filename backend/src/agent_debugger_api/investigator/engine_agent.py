@@ -5,7 +5,7 @@
       -> parse_output on the submit_findings arguments
       -> ground with LedgerEvidence -> attempt completed | failed
 
-Like `engine.Investigator` it owns no HTTP route and no database client, and it
+It owns no HTTP route and no database client, and it
 is synchronous. The attempt is the same `AnalysisAttempt` in the same
 `AttemptStore`, with mode "bounded_read_only" and no snapshot.
 
