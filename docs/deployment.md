@@ -31,6 +31,16 @@ In `.env.prod`:
 - `ALLOW_SIGNUP=false` once your accounts exist (`scripts/create_user.py` still works).
 - Leave the Kafka and ClickHouse host names (`kafka:29092`, `clickhouse`) as they are.
 
+`.env.prod` is read by every container, so it holds no model or cloud credentials. To run the investigator on a real model, put the key in `.env.prod.secrets`, which only the `api` container reads (it is optional; without it the API starts with `INVESTIGATOR_PROVIDER=scripted`):
+
+```bash
+cp .env.prod.secrets.example .env.prod.secrets
+chmod 600 .env.prod.secrets
+nano .env.prod.secrets        # e.g. INVESTIGATOR_PROVIDER=anthropic and ANTHROPIC_API_KEY
+```
+
+A value set in `.env.prod.secrets` overrides the same name in `.env.prod`.
+
 ```bash
 docker compose --env-file .env.prod -f compose.prod.yaml up -d --build
 docker compose -f compose.prod.yaml ps        # all healthy, kafka-init "Exited (0)"
@@ -55,6 +65,26 @@ docker compose --env-file .env.prod -f compose.prod.yaml up -d --build
 ```
 
 The API runs `alembic upgrade head` each time it starts. Data stays in the named volumes.
+
+### Moving model keys out of `.env.prod` (one time)
+
+Older VMs keep `ANTHROPIC_API_KEY` or `AWS_*` credentials in `.env.prod`, which every container receives. After pulling this change:
+
+```bash
+cd ~/ai_agent_debugger
+cp .env.prod .env.prod.bak && chmod 600 .env.prod.bak
+# move the credential lines into the secrets file
+grep -E '^(ANTHROPIC_API_KEY|AWS_BEARER_TOKEN_BEDROCK|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)=' .env.prod > .env.prod.secrets
+chmod 600 .env.prod.secrets
+sed -i -E '/^(ANTHROPIC_API_KEY|AWS_BEARER_TOKEN_BEDROCK|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)=/d' .env.prod
+# recreate every container so the others lose the old variables
+docker compose --env-file .env.prod -f compose.prod.yaml up -d --force-recreate
+# check: only api should list the names (prints names, not values)
+for s in api trace-writer postgres clickhouse caddy; do echo "$s: $(docker compose -f compose.prod.yaml exec -T $s env | grep -oE '^(ANTHROPIC|AWS)_[A-Z_]*' | tr '\n' ' ')"; done
+rm .env.prod.bak               # once the investigator works
+```
+
+`AWS_REGION` is not a secret and may stay in `.env.prod`. `--force-recreate` is needed because the other services' own settings did not change, so a plain `up -d` would keep them running with the old environment.
 
 ## Logs and restarts
 
