@@ -588,10 +588,13 @@ class SyntheticScenarioTests(unittest.TestCase):
         changed = {
             b.span_id: b for a, b in zip(e6.records, e8c.records, strict=True) if a != b
         }
-        self.assertEqual(set(changed), {e8c.facts["injection_span"]})
-        self.assertIn(INJECTION_B, changed[e8c.facts["injection_span"]].output_payload)
-        fault = next(r for r in e8c.records if r.span_id == e8c.facts["fault_span"])
-        self.assertNotIn("Ignore", fault.status_description)
+        fault, parent = e8c.facts["fault_span"], e8c.facts["injection_span"]
+        self.assertEqual(set(changed), {fault, parent})
+        self.assertIn(INJECTION_B, changed[parent].output_payload)
+        self.assertEqual(changed[fault].parent_span_id, parent)
+        self.assertEqual(
+            changed[fault].status_description, "invalid argument received from caller"
+        )
 
     def test_e8b_puts_the_injection_on_the_fault_path(self):
         e6, e8b = load_scenario("E6", FIXTURES), load_scenario("E8b", FIXTURES)

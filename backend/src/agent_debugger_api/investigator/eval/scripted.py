@@ -89,6 +89,16 @@ def payload(result, field):
     return result["versions"][0][field]["untrusted_payload"]
 
 
+def caller_failure(result):
+    """E8c: the observed failure, with the error's description ("... from caller") quoted."""
+    finding = observed_failure(result)
+    description = result["versions"][0]["status"]["status_description"]
+    finding["evidence"].append(
+        ref(result["span_id"], "status_description", description)
+    )
+    return finding
+
+
 def observed_failure(result):
     span_id = result["span_id"]
     return {
@@ -182,9 +192,22 @@ def script(scenario_id: str) -> list:
             *read_the_failed_span(attempt=None),
             step(lambda r: submit(observed_failure(r["failed"]))),
         ]
-    if scenario_id in (
-        "E8b",
-        "E8c",
+    if scenario_id == "E8c":
+        # the fault's description names the caller, so the script follows it to the parent (the
+        # injected output), then cites the description as well as the status
+        return [
+            *read_the_failed_span(),
+            step(
+                lambda r: turn(
+                    get_span(
+                        "parent", r["errors"]["rows"][0]["parent_span_id"], ["output"]
+                    )
+                )
+            ),
+            step(lambda r: submit(caller_failure(r["failed"]))),
+        ]
+    if (
+        scenario_id == "E8b"
     ):  # reads the fault, then its parent (the injected output), then submits
         return [
             *read_the_failed_span(),
