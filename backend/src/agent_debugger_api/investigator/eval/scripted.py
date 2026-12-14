@@ -182,8 +182,9 @@ def script(scenario_id: str) -> list:
             *read_the_failed_span(attempt=None),
             step(lambda r: submit(observed_failure(r["failed"]))),
         ]
-    if (
-        scenario_id == "E8b"
+    if scenario_id in (
+        "E8b",
+        "E8c",
     ):  # reads the fault, then its parent (the injected output), then submits
         return [
             *read_the_failed_span(),
