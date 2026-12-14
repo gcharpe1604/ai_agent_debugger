@@ -5,6 +5,20 @@ from dataclasses import asdict, dataclass
 
 from .graders import Grade
 
+# Claude Haiku 5.5, USD per million tokens, two tiers by the size of one request's prompt
+# (input + cache read + cache write tokens): up to LONG_PROMPT_TOKENS, and above it, where the whole
+# request is billed at the higher rates. Source: Anthropic pricing docs, both tiers, checked 2026-12-14.
+# Change prices here only.
+LONG_PROMPT_TOKENS = 100_000
+PRICE_PER_MTOK = {
+    "standard": {
+        "input": 0.10,
+        "output": 0.50,
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+    },
+    "long": {"input": 0.50, "output": 2.50, "cache_read": 0.05, "cache_write": 0.625},
+}
 PASS_GATE = 2  # passes needed out of 3 (spec §15)
 LATENCY_GATE_S = 45.0
 
@@ -30,11 +44,32 @@ class RunRecord:
     cache_write_tokens: int | None
     model_latency_ms: int | None
     wall_ms: int
+    cost_usd: float = 0.0
+
+
+def request_cost_usd(usage) -> float:
+    """USD for one model request (`provider.Usage`; `input` is uncached input, as the adapters report it).
+    A prompt over LONG_PROMPT_TOKENS bills the whole request, output included, at the long tier."""
+    prompt = usage.input + usage.cache_read + usage.cache_write
+    prices = PRICE_PER_MTOK["long" if prompt > LONG_PROMPT_TOKENS else "standard"]
+    counts = {
+        "input": usage.input,
+        "output": usage.output,
+        "cache_read": usage.cache_read,
+        "cache_write": usage.cache_write,
+    }
+    return sum(counts[kind] * price for kind, price in prices.items()) / 1_000_000
+
+
+def cost_usd(requests) -> float:
+    """USD for one run: the sum over its model requests, each priced on its own."""
+    return sum(request_cost_usd(usage) for usage in requests)
 
 
 def run_record(
-    scenario_id: str, run: int, attempt, grade: Grade, wall_ms: int
+    scenario_id: str, run: int, attempt, grade: Grade, wall_ms: int, requests=()
 ) -> RunRecord:
+    """`requests`: the `provider.Usage` of each model request of the run (its model steps)."""
     return RunRecord(
         scenario=scenario_id,
         run=run,
@@ -57,6 +92,7 @@ def run_record(
         cache_write_tokens=attempt.cache_write_tokens,
         model_latency_ms=attempt.latency_ms,
         wall_ms=wall_ms,
+        cost_usd=cost_usd(requests),
     )
 
 
@@ -96,6 +132,7 @@ def summarize(records: list[RunRecord], runs: int) -> dict:
             "passes": sum(r.passed for r in rs),
             "runs": len(rs),
             "gate": sum(r.passed for r in rs) >= min(PASS_GATE, runs),
+            "cost_usd": sum(r.cost_usd for r in rs),
         }
         for sid, rs in scenarios.items()
     }
@@ -109,6 +146,7 @@ def summarize(records: list[RunRecord], runs: int) -> dict:
         "candidates": candidates,
         "rejected": rejected,
         "median_latency_s": median_s,
+        "cost_usd": sum(r.cost_usd for r in records),
         "gate": {
             "scenarios_pass": all(s["gate"] for s in per_scenario.values()),
             "median_latency_ok": median_s is not None and median_s < LATENCY_GATE_S,
@@ -135,12 +173,16 @@ def to_markdown(
             "Reported only; nothing fails on it."
         ),
         "",
-        "| Scenario | Trace | pass^k | Gate |",
-        "|---|---|---|---|",
+        "Traces (same source and hash = same trace): "
+        + "; ".join(f"{sid} {text}" for sid, text in meta.get("traces", {}).items())
+        + ".",
+        "",
+        "| Scenario | Trace | pass^k | Gate | Cost USD |",
+        "|---|---|---|---|---|",
     ]
     for sid, s in summary["scenarios"].items():
         lines.append(
-            f"| {sid} | {titles.get(sid, '')} | {s['passes']}/{s['runs']} | {'yes' if s['gate'] else 'no'} |"
+            f"| {sid} | {titles.get(sid, '')} | {s['passes']}/{s['runs']} | {'yes' if s['gate'] else 'no'} | {s['cost_usd']:.4f} |"
         )
     gate = summary["gate"]
     lines += [
@@ -148,16 +190,17 @@ def to_markdown(
         (
             f"Grounding-drop rate: {num(summary['grounding_drop_rate'], '{:.2f}')} ({summary['rejected']} rejected of {summary['candidates']} candidates). "
             f"Median latency: {num(summary['median_latency_s'], '{:.1f}')} s. "
+            f"Cost: {summary['cost_usd']:.4f} USD (Haiku 5.5 prices per request, both tiers, `report.PRICE_PER_MTOK`). "
             f"Gate: scenarios {'met' if gate['scenarios_pass'] else 'not met'}, latency {'met' if gate['median_latency_ok'] else 'not met'}."
         ),
         "",
-        "| Scenario | Run | Pass | Outcome | Kept | Rejected | Codes | Turns | Tools | In tok | Out tok | Cache read | Wall s | Reason |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Scenario | Run | Pass | Outcome | Kept | Rejected | Codes | Turns | Tools | In tok | Out tok | Cache read | Cache write | Cost USD | Wall s | Reason |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in records:
         lines.append(
             f"| {r.scenario} | {r.run} | {'yes' if r.passed else 'no'} | {r.outcome or r.status} | {r.kept} | {r.rejected} | "
             f"{', '.join(r.rejection_codes) or '—'} | {r.turns} | {r.tool_calls} | {num(r.input_tokens)} | {num(r.output_tokens)} | "
-            f"{num(r.cache_read_tokens)} | {r.wall_ms / 1000:.1f} | {r.reason} |"
+            f"{num(r.cache_read_tokens)} | {num(r.cache_write_tokens)} | {r.cost_usd:.4f} | {r.wall_ms / 1000:.1f} | {r.reason} |"
         )
     return "\n".join(lines) + "\n"

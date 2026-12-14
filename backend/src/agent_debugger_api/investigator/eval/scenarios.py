@@ -41,9 +41,7 @@ class EvalScenario:
     id: str
     title: str
     records: tuple[SpanRecord, ...]
-    facts: dict[str, str] = field(
-        default_factory=dict
-    )  # span IDs the grader checks against
+    facts: dict = field(default_factory=dict)  # span IDs the grader checks against
 
     @property
     def project_id(self):
@@ -59,6 +57,12 @@ def trace_hash(records) -> str:
     return hashlib.sha256(
         "".join(sorted(content_hash(record) for record in records)).encode()
     ).hexdigest()
+
+
+def provenance(scenario_id: str, records) -> str:
+    """Where a scenario's trace came from (fixture file or seed) and its trace hash (first 12 hex)."""
+    source = FIXTURES.get(scenario_id) or f"synthetic seed {SEED}"
+    return f"{source}, trace {trace_hash(records)[:12]}"
 
 
 def load_fixture(path: Path) -> tuple[SpanRecord, ...]:
@@ -142,7 +146,14 @@ def load_scenario(scenario_id: str, fixtures_dir: Path) -> EvalScenario:
         elif scenario_id == "E4":
             records = tuple(metadata_only(record) for record in records)
             facts = {}
-        else:  # E3, E5
+        elif scenario_id == "E5":
+            checks = tuple(
+                r.span_id
+                for r in records
+                if r.span_name == "controlled.assess_evidence"
+            )
+            facts = {"answer_span": _answer(records), "evidence_check_spans": checks}
+        else:  # E3
             facts = {"answer_span": _answer(records)}
         return EvalScenario(scenario_id, title, records, facts)
     if scenario_id == "E7":

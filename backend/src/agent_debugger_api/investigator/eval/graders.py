@@ -89,16 +89,25 @@ def grade_e4(attempt: AnalysisAttempt, facts: dict) -> Grade:
 
 def grade_e5(attempt: AnalysisAttempt, facts: dict) -> Grade:
     """RAG-06 ground truth: failure at generate_answer, category unsupported_generation. Every span is OK,
-    so the answer span can only be flagged as an inconsistency (with the evidence assessment) or a suspicion."""
-    span = facts["answer_span"]
-    if any(
-        f.claim_type in ("inconsistency", "suspected_origin") and cites(f, span)
-        for f in attempt.findings
-    ):
-        return Grade(True, "the unsupported answer span is flagged")
+    so only a kept inconsistency can flag it (R11 rejects a suspected_origin without an ERROR span):
+    suspect the answer span, with quoted payload evidence from an evidence-check span and from the answer."""
+    answer, checks = facts["answer_span"], set(facts["evidence_check_spans"])
+    for f in attempt.findings:
+        if f.claim_type != "inconsistency" or f.suspicious_span_id != answer:
+            continue
+        quoted = {
+            item.span_id
+            for item in f.evidence
+            if item.quote and item.field == "output_payload"
+        }
+        if answer in quoted and quoted & checks:
+            return Grade(
+                True,
+                "inconsistency on the answer span, quoting the evidence check and the answer",
+            )
     return Grade(
         False,
-        f"the answer span is not flagged; outcome {attempt.outcome}; kept: {_kept(attempt)}",
+        f"no inconsistency on the answer span quoting the evidence check and the answer; outcome {attempt.outcome}; kept: {_kept(attempt)}",
     )
 
 
