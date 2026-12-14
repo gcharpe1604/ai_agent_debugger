@@ -2,7 +2,7 @@ import { docsUrl } from '../../app/routes.jsx'
 
 // Facts and links used by the landing page.
 export const REPO_URL = 'https://github.com/gcharpe1604/ai_agent_debugger'
-export const SDK_INSTALL = 'pip install "git+https://github.com/gcharpe1604/ai_agent_debugger.git#subdirectory=sdk/python"'
+export const SDK_INSTALL = 'pip install ai-agent-debugger-sdk'
 
 // Docs-site pages linked from the landing page. Every path must be in
 // DOCS_PAGES (docsPages.js); `npm run build` checks it.

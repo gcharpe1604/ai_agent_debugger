@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { createDurableAdapters } from './durableRepository.js'
 import { createDurableInvestigations } from './durableInvestigations.js'
 import { resolveCitation } from '../features/evidence/evidenceState.js'
-import { BY_ID, CITED, ID, INV, ROOT, START, STEPS, TOOL, agentAttempt, args, attempt, bedrock, connected, count, fail, failedAttempt, fetcher, ok, refused, traceId } from '../test/investigationBackend.js'
+import { BY_ID, ID, INV, ROOT, START, STEPS, TOOL, agentAttempt, args, attempt, bedrock, connected, count, fail, failedAttempt, fetcher, ok, refused, traceId } from '../test/investigationBackend.js'
 
 describe('durable investigation adapter', () => {
   it('reports no attempt as not requested and names the configured provider', async () => {
@@ -32,24 +32,6 @@ describe('durable investigation adapter', () => {
     expect(await failed.investigationRepository.readAttempt({ ...args, attemptId: ID })).toEqual({ attemptId: ID, state: 'Failed', done: true })
     const gone = await connected(fetcher({ polls: [fail(404)] }))
     await expect(gone.investigationRepository.readAttempt({ ...args, attemptId: ID })).rejects.toMatchObject({ status: 404 })
-  })
-
-  it('maps a single-call attempt with its cited values, quotes and rejection codes', async () => {
-    const { investigationRepository } = await connected(fetcher({ latest: ok(attempt()) }))
-    const data = await investigationRepository.readInvestigation(args)
-    const [latest] = data.attempts
-    expect(data.state).toBe('Completed')
-    expect(latest.provider.label).toBe('Scripted stub · no model called')
-    expect(latest.referenceState).toBe('Grounded: 1 kept, 1 rejected (unknown_span)')
-    expect([latest.effort, latest.hasSteps]).toEqual([null, false])
-    expect(latest.rejected).toEqual([{ claim: 2, code: 'unknown_span' }])
-    const [finding] = latest.findings
-    expect(finding).toMatchObject({ id: 'F-01', priority: 'High', category: 'Tool failure', title: 'Observed failure · LocalTools.invoke' })
-    expect(finding.citations.map(citation => [citation.spanId, citation.field])).toEqual([[TOOL, 'status_code'], [TOOL, 'input_payload']])
-
-    const source = await investigationRepository.readSource({ ...args, attemptId: latest.id, citationId: finding.citations[1].id })
-    expect(source).toMatchObject({ snapshotId: latest.snapshotId, state: 'captured', value: CITED, displayValue: '"quantity":0' })
-    expect(resolveCitation(finding.citations[1], source, latest.snapshotId)).toEqual({ available: true, resolved: true })
   })
 
   it('maps a tool-loop attempt: span names from the server, the quote only, what it spent', async () => {

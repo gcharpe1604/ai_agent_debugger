@@ -133,7 +133,7 @@ Link targets (all exist in `site.js` `DOCS`): Quickstart `get-started/quickstart
   - agent.py: `traceSessionSnippet`
 - Lines: padding 16 0, each line `display: flex`: a line-number cell (40px wide, 32px on mobile, right-aligned, padding-right 12, `--lp-faint`, `aria-hidden`) plus a text cell `flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere`.
 - **No horizontal scroll anywhere.** Don't put `overflow-x: auto` on any code block. Long lines wrap inside the text cell, and the line number stays on the first visual line.
-- Install command wrapping: render `SDK_INSTALL` with a `<wbr>` after every `/`, `#` and `=`, so it breaks at path boundaries (`…github.com/ ⏎ gcharpe1604/ai_agent_debugger.git# ⏎ subdirectory=sdk/python"`). Copy buttons copy the raw constant, never the rendered text.
+- Install command wrapping: render `SDK_INSTALL` with a `<wbr>` after every `/`, `#` and `=`, so a long command breaks at path boundaries (the current command, `pip install ai-agent-debugger-sdk`, has none). Copy buttons copy the raw constant, never the rendered text.
 - Highlighting (simple, no library): `#…` comments → muted; `"…"` strings → `--lp-code-string`; keywords `from import with as class def return lambda pip install` → `--lp-type-agent`. For `.env`: key → agent colour, `=` → muted, value → string colour.
 
 ## 5. Breakpoints

@@ -30,7 +30,7 @@ class AttemptStoreTests(unittest.TestCase):
         store = InMemoryAttemptStore()
         attempt = self.new()
         store.create(attempt)
-        running = attempt.model_copy(update={"status": "running", "snapshot_json": "{}", "snapshot_hash": "h"})
+        running = attempt.model_copy(update={"status": "running"})
         completed = running.model_copy(update={"status": "completed", "outcome": "no_issue_found"})
         illegal = [
             ("create twice", lambda: store.create(attempt)),
@@ -38,14 +38,12 @@ class AttemptStoreTests(unittest.TestCase):
             ("update unknown", lambda: store.update(self.new())),
             ("pending -> completed", lambda: store.update(attempt.model_copy(update={"status": "completed", "outcome": "findings"}))),
             ("pending -> pending", lambda: store.update(attempt)),
-            ("running without a snapshot", lambda: store.update(attempt.model_copy(update={"status": "running"}))),
         ]
         for name, action in illegal:
             with self.subTest(name), self.assertRaises(IllegalTransition):
                 action()
         store.update(running)
         after_running = [
-            ("snapshot changed", running.model_copy(update={"status": "completed", "outcome": "findings", "snapshot_json": '{"x":1}'})),
             ("trace changed", completed.model_copy(update={"trace_id": TRACE_2})),
             ("completed without an outcome", running.model_copy(update={"status": "completed"})),
             ("failed without a code", running.model_copy(update={"status": "failed"})),

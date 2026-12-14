@@ -144,7 +144,6 @@ class LifecycleTests(AgentCase):
         self.assertEqual((attempt.status, attempt.outcome, attempt.failure_code), ("completed", "findings", None))
         self.assertEqual((attempt.mode, attempt.prompt_version), ("bounded_read_only", "agent-v7"))
         self.assertEqual((attempt.provider_name, attempt.model_id), ("stub-scripted-loop", "scripted-1"))
-        self.assertEqual((attempt.snapshot_json, attempt.snapshot_hash), (None, None))  # the evidence is the ledger
         self.assertEqual((attempt.turns, attempt.tool_calls, attempt.provider_calls), (2, 1, 2))
         self.assertEqual((attempt.forced_submit, attempt.forced_reason), (False, None))
         self.assertEqual((attempt.input_tokens, attempt.output_tokens), (900, 40))

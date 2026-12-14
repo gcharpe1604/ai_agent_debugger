@@ -32,9 +32,9 @@ FailureCode = Literal[
     "interrupted",  # still queued or running when the API process started again
 ]
 INTERRUPTED = "interrupted"
-AttemptMode = Literal["direct", "bounded_read_only"]  # `analysis-engine.md` §4: one call, or the tool loop
+AttemptMode = Literal["bounded_read_only"]  # `analysis-engine.md` §4: the tool loop (the single-call mode was removed)
 
-# pending -> running -> completed | failed; pending -> failed when no snapshot or index can be built.
+# pending -> running -> completed | failed; pending -> failed when no index can be built.
 _NEXT: dict[str, frozenset[str]] = {
     "pending": frozenset({"running", "failed"}),
     "running": frozenset({"completed", "failed"}),
@@ -42,7 +42,6 @@ _NEXT: dict[str, frozenset[str]] = {
     "failed": frozenset(),
 }
 _IDENTITY = ("attempt_id", "project_id", "trace_id", "mode", "created_at")
-_SNAPSHOT = ("snapshot_json", "snapshot_hash")
 
 
 class AnalysisAttempt(BaseModel):
@@ -51,18 +50,13 @@ class AnalysisAttempt(BaseModel):
     attempt_id: UUID
     project_id: UUID
     trace_id: str
-    mode: AttemptMode = "direct"  # "bounded_read_only" is the agent loop (`engine_agent.py`)
+    mode: AttemptMode = "bounded_read_only"  # the agent loop (`engine_agent.py`)
     status: AttemptStatus = "pending"
     outcome: Outcome | None = None  # set when completed
     failure_code: FailureCode | None = None  # set when failed
     # A code-like detail: the provider error kind, the reductions tried, or the
     # step that raised. Never provider text and never model output.
     failure_detail: str = ""
-
-    # The exact evidence sent to the provider. Fixed once the attempt is running.
-    # Direct mode only: the agent loop has no snapshot, its evidence is the ledger.
-    snapshot_json: str | None = None
-    snapshot_hash: str | None = None
 
     # Investigator configuration identity (database.md §4.3).
     provider_name: str
@@ -76,7 +70,7 @@ class AnalysisAttempt(BaseModel):
     cache_write_tokens: int | None = None
     latency_ms: int | None = None
 
-    # Agent loop counters (`loop.LoopResult`); left at their defaults in direct mode.
+    # Agent loop counters (`loop.LoopResult`).
     turns: int = 0  # model calls that returned, the forced submit included
     tool_calls: int = 0  # reader tool calls that ran, errors and duplicates included
     forced_submit: bool = False
@@ -109,8 +103,6 @@ def check_update(current_status: str, attempt: AnalysisAttempt) -> None:
     """The lifecycle rules every store applies to a write over an attempt in `current_status`."""
     if attempt.status not in _NEXT[current_status]:
         raise IllegalTransition(f"{current_status} -> {attempt.status}")
-    if attempt.status == "running" and attempt.mode == "direct" and attempt.snapshot_json is None:
-        raise IllegalTransition("a running attempt needs its snapshot")
     if attempt.status == "failed" and (attempt.findings or attempt.failure_code is None):
         raise IllegalTransition("a failed attempt has a failure code and no findings")
     if attempt.status == "completed" and attempt.outcome is None:
@@ -181,8 +173,6 @@ class InMemoryAttemptStore:
         check_update(current.status, attempt)
         if any(getattr(attempt, name) != getattr(current, name) for name in _IDENTITY):
             raise IllegalTransition("identity fields cannot change")
-        if current.status == "running" and any(getattr(attempt, name) != getattr(current, name) for name in _SNAPSHOT):
-            raise IllegalTransition("the snapshot is fixed once the attempt is running")
         self._write(attempt)
 
     def finish(self, attempt: AnalysisAttempt, steps: Sequence[StepRecord], ledger: Sequence[LedgerText]) -> None:

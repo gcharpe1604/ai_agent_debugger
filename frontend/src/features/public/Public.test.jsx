@@ -167,8 +167,7 @@ describe('public routes', () => {
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     const panelText = () => [...screen.getByRole('tabpanel').querySelectorAll('.lp-lt')].map(line => line.textContent).join('\n')
     expect(panelText()).toBe(SDK_INSTALL)
-    // The install command may break after '/', '#' and '='; the copy is the constant.
-    expect(screen.getByRole('tabpanel').querySelectorAll('wbr').length).toBeGreaterThan(5)
+    // The copy is the constant.
     await act(async () => { screen.getByRole('button', { name: 'Copy terminal' }).click() })
     expect(writeText).toHaveBeenLastCalledWith(SDK_INSTALL)
 
@@ -200,7 +199,7 @@ describe('public routes', () => {
     expect(traceSessionSnippet).toContain('tracing.instrument(')
     expect(traceSessionSnippet).toContain('payloads={"search": (')
     expect(traceSessionSnippet).toContain('tracing.operation("agent", "MyAgent.run")')
-    expect(SDK_INSTALL).toBe('pip install "git+https://github.com/gcharpe1604/ai_agent_debugger.git#subdirectory=sdk/python"')
+    expect(SDK_INSTALL).toBe('pip install ai-agent-debugger-sdk')
   })
 
   it('links Docs in the app sidebar to the docs site', async () => {
