@@ -255,7 +255,7 @@ A payload that is not a JSON object, or not captured, truncated or redacted (no 
 
 **A5:** `reported_error` max MEDIUM. **A1** applies unchanged: on a span in a recovered retry group it becomes LOW.
 
-**Triage (§4):** an OK span whose output has an error-shaped key gets a silent-signal row with the reason `output reports status=error` (or `error=…`, `success=false`). Silent rows already rank after ERROR rows and before recovered groups.
+**Triage (§4):** an OK span whose output has an error-shaped key gets a silent-signal row with the reason `output reports status=error` (or `error`, `error_message`, `success=false`: key names only, never payload text). Silent rows already rank after ERROR rows and before recovered groups.
 
 **UI:** label "Reported an error"; the panel headline counts it as a failure (the span has no ERROR descendant by definition, so it is an originating cause).
 
