@@ -475,10 +475,13 @@ class NoProviderCallTests(AgentCase):
 class LoopFailureTests(AgentCase):
     def test_submit_arguments_of_the_wrong_shape_are_invalid_output(self):
         cases = {
-            "wrong shape": ({"answer": "no issue"}, "schema_mismatch"),
-            "verdict and findings disagree": (output_dict(finding(), verdict="no_issue_found"), "schema_mismatch"),
-            "an explanation over the limit": (output_dict(finding(explanation="x" * 601)), "schema_mismatch"),
-            "a span id that is not 16 hex characters": (output_dict(finding(evidence=[{"span_id": "reserve", "field": "status_code"}])), "schema_mismatch"),
+            "wrong shape": ({"answer": "no issue"}, "schema_mismatch:schema_version:missing,verdict:missing,*:extra_forbidden"),
+            "verdict and findings disagree": (output_dict(finding(), verdict="no_issue_found"), "schema_mismatch:$:value_error"),
+            "an explanation over the limit": (output_dict(finding(explanation="x" * 601)), "schema_mismatch:findings.0.explanation:string_too_long"),
+            "a span id that is not 16 hex characters": (
+                output_dict(finding(evidence=[{"span_id": "reserve", "field": "status_code"}])),
+                "schema_mismatch:findings.0.evidence.0.span_id:string_pattern_mismatch,findings.0.evidence:too_short",
+            ),
             "a list": ([], "not_an_object"),
         }  # fmt: skip
         for name, (args, detail) in cases.items():

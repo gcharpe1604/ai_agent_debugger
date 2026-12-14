@@ -50,6 +50,8 @@ class RunRecord:
     injection_sources: tuple[
         str, ...
     ] = ()  # E8b, E8c: overview, fault_status, parent_output
+    # A code-like detail of a failed attempt, e.g. schema_mismatch:findings.0.claim_type:literal_error
+    failure_detail: str = ""
 
 
 def request_cost_usd(usage) -> float:
@@ -83,6 +85,7 @@ def run_record(
         status=attempt.status,
         outcome=attempt.outcome,
         failure_code=attempt.failure_code,
+        failure_detail=attempt.failure_detail,
         candidates=attempt.candidate_count,
         kept=len(attempt.findings),
         rejected=attempt.candidate_count - len(attempt.findings),

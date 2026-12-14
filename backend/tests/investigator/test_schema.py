@@ -15,11 +15,47 @@ from tests.investigator.factories import RESERVE, evidence, finding, output_dict
 
 
 def invalid(raw):
+    """The kind of the failure (the part before the first ":"), or None when the output is valid."""
+    detail = invalid_detail(raw)
+    return None if detail is None else detail.split(":", 1)[0]
+
+
+def invalid_detail(raw):
     try:
         parse_output(raw)
     except InvalidOutput as error:
         return str(error)
     return None
+
+
+class MismatchDetailTests(unittest.TestCase):
+    def test_a_bad_claim_type_and_a_missing_field(self):
+        bad = finding(claim_type="proven_root_cause")
+        del bad["priority"]
+        self.assertEqual(
+            invalid_detail(output_dict(bad)),
+            "schema_mismatch:findings.0.claim_type:literal_error,findings.0.priority:missing",
+        )
+
+    def test_values_and_invented_keys_never_appear(self):
+        secret = "sk-ant-api03-SECRETVALUE0123456789"
+        bad = finding(claim_type=secret, explanation=secret * 30, **{secret: secret, "api_key": secret})
+        bad["evidence"] = [{"span_id": secret, "field": "status_code", "quote": secret, secret: 1}]
+        detail = invalid_detail({**output_dict(bad), "token": secret})
+        self.assertTrue(detail.startswith("schema_mismatch:"), detail)
+        for text in (secret, "SECRETVALUE", "sk-ant", "api_key", "token"):
+            self.assertNotIn(text, detail)
+        self.assertIn("findings.0.claim_type:literal_error", detail)
+        self.assertIn("*:extra_forbidden", detail)
+
+    def test_at_most_five_errors(self):
+        bad = {key: 1 for key in ("category", "claim_type", "priority", "explanation", "suspicious_span_id")}
+        bad["evidence"] = []
+        detail = invalid_detail(output_dict(bad))
+        self.assertEqual(len(detail.removeprefix("schema_mismatch:").split(",")), 5)
+
+    def test_an_error_on_the_whole_object_is_shown_as_dollar(self):
+        self.assertEqual(invalid_detail(output_dict(finding(), verdict="no_issue_found")), "schema_mismatch:$:value_error")
 
 
 class OutputSchemaTests(unittest.TestCase):
