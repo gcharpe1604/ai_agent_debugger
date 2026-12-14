@@ -418,6 +418,22 @@ class GraderTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_a_run_record_carries_the_failure_detail(self):
+        failed = attempt(status="failed", outcome=None, failure_code="invalid_output")
+        failed = failed.model_copy(
+            update={"failure_detail": "schema_mismatch:findings.0.priority:missing"}
+        )
+        record = report.run_record(
+            "E1", 1, failed, grade("E1", failed, {"failing_span": FAIL}), wall_ms=1
+        )
+        self.assertEqual(
+            record.failure_detail, "schema_mismatch:findings.0.priority:missing"
+        )
+        self.assertEqual(
+            report.to_json({}, [record], {})["runs"][0]["failure_detail"],
+            record.failure_detail,
+        )
+
     def test_both_tiers_are_in_the_one_price_table(self):
         self.assertEqual(report.LONG_PROMPT_TOKENS, 100_000)
         self.assertEqual(

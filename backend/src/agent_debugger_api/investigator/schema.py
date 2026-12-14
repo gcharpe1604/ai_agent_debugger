@@ -117,8 +117,35 @@ def parse_output(raw: dict | str) -> InvestigatorOutput:
         raise InvalidOutput("not_an_object")
     try:
         return InvestigatorOutput.model_validate(raw)
-    except ValidationError:
-        raise InvalidOutput("schema_mismatch") from None
+    except ValidationError as error:
+        raise InvalidOutput(mismatch_detail(error)) from None
+
+
+MAX_DETAIL_ERRORS = 5
+# Every field name the output schema has: the only names a detail may show.
+SCHEMA_FIELDS = frozenset(
+    name for model in (InvestigatorOutput, CandidateFinding, EvidenceRef, Relation) for name in model.model_fields
+)
+
+
+def _path_part(part: object) -> str:
+    """A list index or a schema field name; anything else (a key the model invented) is "*"."""
+    if isinstance(part, int):
+        return str(part)
+    return part if part in SCHEMA_FIELDS else "*"
+
+
+def mismatch_detail(error: ValidationError) -> str:
+    """ "schema_mismatch:" + up to MAX_DETAIL_ERRORS "<loc>:<type>" items, comma-separated.
+
+    Field paths and pydantic error types only: input values, messages and keys the
+    model made up are never included (an unknown key shows as "*", the whole object as "$").
+    """
+    items = [
+        f"{'.'.join(_path_part(part) for part in item['loc']) or '$'}:{item['type']}"
+        for item in error.errors(include_url=False, include_context=False, include_input=False)[:MAX_DETAIL_ERRORS]
+    ]
+    return "schema_mismatch:" + ",".join(items)
 
 
 def output_json_schema() -> dict:
