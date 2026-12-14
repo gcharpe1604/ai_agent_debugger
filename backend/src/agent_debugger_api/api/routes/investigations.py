@@ -166,6 +166,7 @@ def attempt_view(attempt: AnalysisAttempt) -> dict[str, Any]:
         "tool_calls": attempt.tool_calls,
         "forced_submit": attempt.forced_submit,
         "forced_reason": attempt.forced_reason,
+        "trimmed_fields": list(attempt.trimmed_fields),  # adjustment trimmed_text: prose paths shortened
         "candidate_count": attempt.candidate_count,
         "findings": [
             {

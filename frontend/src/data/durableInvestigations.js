@@ -112,7 +112,7 @@ function attemptView(attempt, trace) {
   const view = {
     id: attempt.attempt_id, label: `Latest attempt · ${provider.label}`, state: STATES[attempt.status] || 'Unknown', provider, snapshotId,
     outcome: attempt.outcome, effort: effortView(attempt), hasSteps: true, latencyMs: attempt.latency_ms ?? null, finishedAt: attempt.finished_at, createdMs: millis(attempt.created_at),
-    rejected: attempt.rejected.map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })), adjusted: (attempt.adjustments || []).map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })),
+    rejected: attempt.rejected.map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })), adjusted: (attempt.adjustments || []).map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })), trimmed: (attempt.trimmed_fields || []).length > 0,
     groundingNote: fallback, limitationList: limits,
     referenceState: attempt.status === 'completed' ? `Grounded: ${attempt.findings.length} kept, ${attempt.rejected.length} rejected${codes.length ? ` (${codes.join(', ')})` : ''}` : 'Not grounded',
     limitations: limits.join(' ') || (attempt.outcome === 'findings' ? fallback : ''), providerNote: provider.kind === 'scripted' ? SCRIPTED_NOTE : null,

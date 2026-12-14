@@ -201,7 +201,8 @@ class ValidOutputTests(unittest.TestCase):
     def test_pydantic_still_enforces_what_the_tool_schema_dropped(self):
         schema = submit_findings_schema()
         long = dumped(output(finding()))
-        long["findings"][0]["explanation"] = "x" * 601
+        # an over-long quote (prose is trimmed before validation, a quote never is)
+        long["findings"][0]["evidence"][0]["quote"] = "x" * 201
         bad_id = dumped(output(finding()))
         bad_id["findings"][0]["evidence"][0]["span_id"] = "not-a-span"
         for value in (long, bad_id):

@@ -107,6 +107,7 @@ investigation_attempts = Table(
     Column("finished_at", BigInteger),
     Column("forced_reason", Text),
     Column("limitations", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("trimmed_fields", JSONB, nullable=False, server_default=text("'[]'::jsonb")),  # 0003
     CheckConstraint(
         "status IN ('queued', 'running', 'completed', 'failed')", name="ck_investigation_attempts_status"
     ),

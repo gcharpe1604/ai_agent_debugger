@@ -306,6 +306,16 @@ describe('details', () => {
     ])
     expect(inPanel().getByText(/^Grounding checked/)).toBeTruthy()
   })
+  it('says when some notes were shortened, and says nothing when none were', async () => {
+    const user = await shown(agentAttempt({ trimmed_fields: ['limitations.0', 'findings.0.explanation'] }))
+    await details(user)
+    expect(inPanel().getByText('Some notes were shortened.')).toBeTruthy()
+  })
+  it('has no shortened-notes line without trimmed fields', async () => {
+    const user = await shown(agentAttempt())
+    await details(user)
+    expect(inPanel().queryByText('Some notes were shortened.')).toBeNull()
+  })
   it('reads the steps only when opened, and lists the tool calls in plain words', async () => {
     const fetch = fetcher({ latest: ok(agentAttempt({ input_tokens: 5000, output_tokens: 400 })) })
     const user = mount(fetch, { labels: new Map([[TOOL, 'Reserve · attempt 1']]) })

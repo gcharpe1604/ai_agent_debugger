@@ -118,6 +118,7 @@ function Details({ attempt, repository, spanName }) {
         {attempt.rejected.map((entry, i) => <li key={`r${i}`}>Claim {entry.claim} rejected: {rejectionLabel(entry.code)}</li>)}
         {attempt.adjusted.map((entry, i) => <li key={`a${i}`}>Claim {entry.claim} kept: {adjustmentLabel(entry.code)}</li>)}
       </ul>}
+      {attempt.trimmed && <p>{adjustmentLabel('trimmed_text')}.</p>}
       <p>{attempt.groundingNote}</p>
     </section>}
   </>
