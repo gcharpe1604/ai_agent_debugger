@@ -1,5 +1,6 @@
 """`scripts/eval/run_eval.py` with the scripted provider: E1 to E8 end to end, no network, no database."""
 
+import argparse
 import contextlib
 import datetime
 import io
@@ -13,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "eval"))
 
 import run_eval
-from agent_debugger_api.investigator.eval.scenarios import SCENARIO_IDS  # noqa: E402
+from agent_debugger_api.investigator.eval.scenarios import SCENARIO_IDS
 
 
 class ScriptedEvalTests(unittest.TestCase):
@@ -97,6 +98,13 @@ class ScriptedEvalTests(unittest.TestCase):
                 ("E3", True, "inconsistency HIGH quoting 14 days and 30 days"),
             ],
         )
+
+    def test_scenario_ids_match_case_insensitively_and_keep_their_canonical_form(self):
+        self.assertEqual(run_eval.parse_scenarios("e6b,E6C,E8b"), ["E6b", "E6c", "E8b"])
+        with self.assertRaises(argparse.ArgumentTypeError) as caught:
+            run_eval.parse_scenarios("E9")
+        self.assertIn("E9", str(caught.exception))
+        self.assertIn(",".join(SCENARIO_IDS), str(caught.exception))
 
     def test_unknown_scenario_and_missing_key_are_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
