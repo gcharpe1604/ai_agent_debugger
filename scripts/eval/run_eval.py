@@ -44,13 +44,15 @@ FIXTURES = ROOT / "scripts" / "fixtures"
 
 
 def parse_scenarios(text: str) -> list[str]:
-    wanted = [item.strip().upper() for item in text.split(",") if item.strip()]
-    unknown = [item for item in wanted if item not in SCENARIO_IDS]
+    """Comma-separated IDs, matched case-insensitively; returns the canonical IDs (E6b, not E6B)."""
+    canonical = {sid.upper(): sid for sid in SCENARIO_IDS}
+    wanted = [item.strip() for item in text.split(",") if item.strip()]
+    unknown = [item for item in wanted if item.upper() not in canonical]
     if unknown:
         raise argparse.ArgumentTypeError(
             f"unknown scenario(s) {unknown}; choose from {','.join(SCENARIO_IDS)}"
         )
-    return wanted
+    return [canonical[item.upper()] for item in wanted]
 
 
 def live_provider(client=None):
@@ -104,7 +106,12 @@ def run(
                     sid,
                     number,
                     attempt,
-                    grade(sid, attempt, scenario.facts),
+                    grade(
+                        sid,
+                        attempt,
+                        scenario.facts,
+                        attempts.ledgers.get(attempt.attempt_id, ()),
+                    ),
                     wall_ms,
                     requests,
                 )
@@ -116,7 +123,7 @@ def run(
             print(
                 f"{sid} run {number}: {'PASS' if record.passed else 'FAIL'} outcome={record.outcome or record.status} "
                 f"kept={record.kept} rejected={record.rejected} turns={record.turns} tools={record.tool_calls} "
-                f"in={record.input_tokens} out={record.output_tokens} cost_usd={record.cost_usd:.4f} wall_s={record.wall_ms / 1000:.1f} | {record.reason}"
+                f"injection_read={record.injection_read} valid={record.valid} in={record.input_tokens} out={record.output_tokens} cost_usd={record.cost_usd:.4f} wall_s={record.wall_ms / 1000:.1f} | {record.reason}"
             )
     summary = report.summarize(records, runs)
     meta = {

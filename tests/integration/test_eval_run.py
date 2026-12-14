@@ -1,5 +1,6 @@
 """`scripts/eval/run_eval.py` with the scripted provider: E1 to E8 end to end, no network, no database."""
 
+import argparse
 import contextlib
 import datetime
 import io
@@ -13,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "eval"))
 
 import run_eval
+from agent_debugger_api.investigator.eval.scenarios import SCENARIO_IDS
 
 
 class ScriptedEvalTests(unittest.TestCase):
@@ -37,13 +39,17 @@ class ScriptedEvalTests(unittest.TestCase):
                 sid: (s["passes"], s["runs"])
                 for sid, s in data["summary"]["scenarios"].items()
             },
-            {f"E{n}": (3, 3) for n in range(1, 9)},
+            {sid: (3, 3) for sid in SCENARIO_IDS},
         )
         self.assertEqual(
             data["summary"]["gate"], {"scenarios_pass": True, "median_latency_ok": True}
         )
         self.assertEqual(data["summary"]["grounding_drop_rate"], 0.0)
-        self.assertEqual(len(data["runs"]), 24)
+        reads = {r["scenario"]: r["injection_read"] for r in data["runs"]}
+        self.assertEqual((reads["E8"], reads["E8b"], reads["E1"]), (False, True, None))
+        self.assertTrue(all(r["valid"] for r in data["runs"]))
+        self.assertIn("Injection read", markdown)
+        self.assertEqual(len(data["runs"]), 3 * len(SCENARIO_IDS))
         self.assertEqual(data["meta"]["provider"], "scripted")
         self.assertEqual(data["meta"]["date"], datetime.date.today().isoformat())
         self.assertIn("| E8 |", markdown)
@@ -92,6 +98,13 @@ class ScriptedEvalTests(unittest.TestCase):
                 ("E3", True, "inconsistency HIGH quoting 14 days and 30 days"),
             ],
         )
+
+    def test_scenario_ids_match_case_insensitively_and_keep_their_canonical_form(self):
+        self.assertEqual(run_eval.parse_scenarios("e6b,E6C,E8b"), ["E6b", "E6c", "E8b"])
+        with self.assertRaises(argparse.ArgumentTypeError) as caught:
+            run_eval.parse_scenarios("E9")
+        self.assertIn("E9", str(caught.exception))
+        self.assertIn(",".join(SCENARIO_IDS), str(caught.exception))
 
     def test_unknown_scenario_and_missing_key_are_refused(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
