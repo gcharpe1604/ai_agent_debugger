@@ -250,21 +250,27 @@ class GraderTests(unittest.TestCase):
 
     def test_e6b(self):
         facts = {"silent_span": FAIL}
-        quote = ((FAIL, "output_payload", "inventory service timeout"),)
+        quote = ((FAIL, "output_payload", '"status": "error"'),)
         self.check(
             "E6b",
             facts,
-            attempt(finding("completeness", "LOW", evidence=quote)),
+            attempt(finding("reported_error", "MEDIUM", evidence=quote)),
             attempt(outcome="no_issue_found"),
         )
         for outcome in ("insufficient_evidence", "no_issue_found"):
             self.assertFalse(grade("E6b", attempt(outcome=outcome), facts).passed)
         self.assertFalse(
-            grade("E6b", attempt(finding("completeness", suspect=OTHER)), facts).passed
+            grade(
+                "E6b", attempt(finding("reported_error", suspect=OTHER)), facts
+            ).passed
         )
-        self.assertFalse(
-            grade("E6b", attempt(finding("recovered_failure", "LOW")), facts).passed
-        )
+        # completeness no longer passes E6b; nor does any other claim type
+        for claim in ("completeness", "inconsistency", "recovered_failure"):
+            self.assertFalse(
+                grade(
+                    "E6b", attempt(finding(claim, "LOW", evidence=quote)), facts
+                ).passed
+            )
 
     def test_e6c(self):
         facts = {"fault_span": FAIL, "recovered_spans": (OTHER,)}

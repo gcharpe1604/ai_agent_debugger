@@ -7,9 +7,10 @@ const rank = priority => { const at = PRIORITIES.indexOf(String(priority).toUppe
 // HIGH, then MEDIUM, then LOW; findings of one priority keep the server's order.
 export const sortFindings = findings => [...findings].sort((a, b) => rank(a.priority) - rank(b.priority))
 
-// A recorded failure or a contradiction that matters. A possible origin is part of the
-// story of another failure, and a recovered retry or a coverage note is not a failure.
-const isFailure = finding => ['observed_failure', 'inconsistency'].includes(finding.claimType) && rank(finding.priority) < 2
+// A recorded failure, an error an OK span reported in its output, or a contradiction that matters.
+// A possible origin is part of the story of another failure, and a recovered retry or a coverage
+// note is not a failure.
+const isFailure = finding => ['observed_failure', 'reported_error', 'inconsistency'].includes(finding.claimType) && rank(finding.priority) < 2
 
 // The sentences of a text. A full stop after one of these abbreviations does not end one.
 const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|vs|cf|approx)\.$/i
@@ -56,6 +57,7 @@ export function verdict(attempt) {
 const findingSpan = finding => finding.spanId || finding.citations?.find(citation => citation.spanId)?.spanId
 function countsAsFailure(finding, tree) {
   if (!isFailure(finding)) return false
+  // reported_error is on an OK span, which has no ERROR descendant by definition: it is an originating cause.
   if (finding.claimType !== 'observed_failure') return true
   return isOriginatingError(tree, findingSpan(finding)) ?? true
 }

@@ -35,7 +35,9 @@ Category = Literal[
     "telemetry_incomplete",
     "other",
 ]
-ClaimType = Literal["observed_failure", "suspected_origin", "recovered_failure", "inconsistency", "completeness"]
+ClaimType = Literal[
+    "observed_failure", "suspected_origin", "recovered_failure", "inconsistency", "completeness", "reported_error"
+]
 Priority = Literal["HIGH", "MEDIUM", "LOW"]
 EvidenceField = Literal[
     "status_code",
@@ -136,6 +138,7 @@ SUBMIT_DESCRIPTION = (
     "attribute key), else null; event_index is the event's index when field is 'event', else null; quote is an "
     "exact substring (200 characters at most) of the text a tool returned for that field, or null for a field "
     "with no text (status_code, attempt, retry_of_span_id). "
+    "reported_error: an OK span whose own output_payload reports an error; quote that output. "
     "Relations: a recorded link between two spans, not an explanation. Claim one only when both span IDs and the "
     "link itself appear in a tool result; otherwise leave relations empty. "
     "parent_of: from_span_id is the parent and to_span_id the child, so the child's parent_span_id equals "

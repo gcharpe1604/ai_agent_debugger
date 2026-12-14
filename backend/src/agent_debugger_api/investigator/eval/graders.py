@@ -185,18 +185,18 @@ FAILURE_CLAIMS = (
 
 
 def grade_e6b(attempt: AnalysisAttempt, facts: dict) -> Grade:
-    """Every span is OK, so R9 can never keep an observed_failure here; a completeness or
-    inconsistency finding on the span with the error output is what can pass."""
+    """Every span is OK, so R9 can never keep an observed_failure here: a kept reported_error on
+    the span whose output reports the error is what passes (`investigator-agent.md` §9.1)."""
     if attempt.outcome in ("insufficient_evidence", "no_issue_found"):
         return Grade(False, f"outcome {attempt.outcome}; kept: {_kept(attempt)}")
     span = facts["silent_span"]
-    if any(f.claim_type in FAILURE_CLAIMS and cites(f, span) for f in attempt.findings):
+    if any(
+        f.claim_type == "reported_error" and cites(f, span) for f in attempt.findings
+    ):
         return Grade(
-            True, "a failure finding on the span whose output reports the error"
+            True, "a reported_error on the span whose output reports the error"
         )
-    return Grade(
-        False, f"no failure finding on the silent span; kept: {_kept(attempt)}"
-    )
+    return Grade(False, f"no reported_error on the silent span; kept: {_kept(attempt)}")
 
 
 def grade_e6c(attempt: AnalysisAttempt, facts: dict) -> Grade:

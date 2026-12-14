@@ -11,6 +11,7 @@ and content hash.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Literal
@@ -21,6 +22,45 @@ from ..contracts import SpanRecord, StatusCode, TraceRead
 
 STEP = "debugger.step"
 RESULT_STATUS = "debugger.result.status"
+
+# `investigator-agent.md` §9.1: an output that reports an error, read from top-level keys only.
+ERROR_STATUSES = frozenset({"error", "failed", "failure"})
+ERROR_KEYS = ("error", "error_message")
+
+
+def reported_error_keys(payload: str | None) -> tuple[str, ...]:
+    """The error-shaped top-level keys of an output payload; () when there are none.
+
+    The payload is parsed as JSON; only a JSON object counts, and only its
+    top-level keys are read (v1: nested objects are not searched, and the text
+    is never matched with a pattern). Error-shaped:
+    - `status` a string in ERROR_STATUSES (any case), as "status=<value>";
+    - `error` or `error_message` present and not empty (not null, "", {} or []),
+      as the key name alone;
+    - `success` exactly false, as "success=false".
+    Nothing returned is free payload text (the status value is one of
+    ERROR_STATUSES), so triage can show it without showing the payload.
+    Used by grounding (R9b) and triage, so both read an output the same way.
+    """
+    if not payload:
+        return ()
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return ()
+    if not isinstance(data, dict):
+        return ()
+    keys = []
+    status = data.get("status")
+    if isinstance(status, str) and status.strip().lower() in ERROR_STATUSES:
+        keys.append(f"status={status.strip().lower()}")
+    for key in ERROR_KEYS:
+        value = data.get(key)
+        if value is not None and value != "" and value != {} and value != []:
+            keys.append(key)
+    if data.get("success") is False:
+        keys.append("success=false")
+    return tuple(keys)
 
 
 class RetryGroup(BaseModel):

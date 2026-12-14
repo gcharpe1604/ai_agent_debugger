@@ -9,6 +9,7 @@ export const CLAIM_LABELS = {
   inconsistency: 'Inconsistency',
   suspected_origin: 'Possible origin',
   completeness: 'Coverage note',
+  reported_error: 'Reported an error',
 }
 
 // Evidence fields, as the row of a finding names them.
@@ -38,6 +39,7 @@ export const REJECTION_LABELS = {
   unknown_relationship: 'claimed a link between spans that is not recorded',
   unsupported_suspect: 'blamed a span without citing any evidence from it',
   no_failure_evidence: 'claimed a failure without citing an error',
+  no_reported_error: 'claimed a reported error the span\'s output does not show',
   insufficient_evidence: 'did not cite enough evidence for the claim',
   unsupported_suspicion: 'did not connect the suspected origin to a failing span',
   duplicate: 'repeated an earlier claim',
