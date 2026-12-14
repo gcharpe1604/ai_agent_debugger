@@ -22,7 +22,7 @@ from agent_debugger_api.investigator.attempts import InMemoryAttemptStore
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator
 from agent_debugger_api.investigator.grounding import PAYLOAD_LIMITATION, GroundingReportEntry
 from agent_debugger_api.investigator.loop import BUDGET_MESSAGE, Budgets
-from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V7
+from agent_debugger_api.investigator.prompts import INSTRUCTIONS_V8
 from agent_debugger_api.investigator.provider import (
     ProviderError,
     ScriptedToolLoopProvider,
@@ -142,7 +142,7 @@ class LifecycleTests(AgentCase):
         )
         self.assertEqual(self.attempts.statuses, ["pending", "running", "completed"])
         self.assertEqual((attempt.status, attempt.outcome, attempt.failure_code), ("completed", "findings", None))
-        self.assertEqual((attempt.mode, attempt.prompt_version), ("bounded_read_only", "agent-v7"))
+        self.assertEqual((attempt.mode, attempt.prompt_version), ("bounded_read_only", "agent-v8"))
         self.assertEqual((attempt.provider_name, attempt.model_id), ("stub-scripted-loop", "scripted-1"))
         self.assertEqual((attempt.turns, attempt.tool_calls, attempt.provider_calls), (2, 1, 2))
         self.assertEqual((attempt.forced_submit, attempt.forced_reason), (False, None))
@@ -156,7 +156,7 @@ class LifecycleTests(AgentCase):
         self.run_attempt(submit(ABSTAIN))
         (request,) = self.provider.requests
         overview = build_overview(TraceIndex.from_trace(read(*failed_tool_trace()))).to_text()
-        self.assertEqual(request.system, INSTRUCTIONS_V7)
+        self.assertEqual(request.system, INSTRUCTIONS_V8)
         self.assertEqual([message.blocks for message in request.messages], [(Text(overview),)])
 
     def test_a_submit_with_no_findings_completes_with_the_models_verdict(self):
@@ -306,6 +306,30 @@ class FailedToolTraceTests(AgentCase):
         self.assertEqual(attempt.grounding_report, ())
         self.assertEqual(attempt.limitations, ())
         self.assertEqual((attempt.turns, attempt.tool_calls), (3, 2))
+
+    def test_over_long_prose_is_trimmed_and_the_grounded_finding_kept(self):
+        def long_notes(tool_results):
+            out = self.observed_failure(tool_results)
+            out["findings"][0]["limitations"] = ["n" * 400, "ok", "third", "fourth"]
+            out["findings"][0]["explanation"] = "e" * 700
+            out["limitations"] = ["top " * 100]
+            return out
+
+        attempt = self.run_attempt(turn(list_all()), turn(fetch("g", RESERVE)), submit_with(long_notes))
+        self.assertEqual((attempt.status, attempt.outcome), ("completed", "findings"))
+        (kept,) = attempt.findings
+        self.assertEqual((kept.claim_type, kept.priority, len(kept.evidence)), ("observed_failure", "HIGH", 6))
+        self.assertEqual(len(kept.explanation), 600)
+        self.assertEqual(kept.limitations, ("n" * 299 + "…", "ok", "third"))
+        self.assertEqual(
+            attempt.trimmed_fields,
+            ("limitations.0", "findings.0.explanation", "findings.0.limitations", "findings.0.limitations.0"),
+        )
+        self.assertEqual(attempt.grounding_report, ())  # trimmed_text is attempt-level, not per claim
+
+    def test_nothing_trimmed_records_no_paths(self):
+        attempt = self.run_attempt(turn(list_all()), turn(fetch("g", RESERVE)), submit_with(self.observed_failure))
+        self.assertEqual(attempt.trimmed_fields, ())
 
     def test_a_true_claim_quoting_the_payload_of_a_span_only_the_overview_showed_is_quote_mismatch(self):
         # The plan's output really holds "quantity":0, and the overview names the plan span, so it is
@@ -477,7 +501,10 @@ class LoopFailureTests(AgentCase):
         cases = {
             "wrong shape": ({"answer": "no issue"}, "schema_mismatch:schema_version:missing,verdict:missing,*:extra_forbidden"),
             "verdict and findings disagree": (output_dict(finding(), verdict="no_issue_found"), "schema_mismatch:$:value_error"),
-            "an explanation over the limit": (output_dict(finding(explanation="x" * 601)), "schema_mismatch:findings.0.explanation:string_too_long"),
+            "a quote over the limit": (
+                output_dict(finding(evidence=[{"span_id": sid(RESERVE), "field": "input_payload", "quote": "q" * 201}])),
+                "schema_mismatch:findings.0.evidence.0.quote:string_too_long,findings.0.evidence:too_short",
+            ),
             "a span id that is not 16 hex characters": (
                 output_dict(finding(evidence=[{"span_id": "reserve", "field": "status_code"}])),
                 "schema_mismatch:findings.0.evidence.0.span_id:string_pattern_mismatch,findings.0.evidence:too_short",
@@ -598,7 +625,7 @@ class PersistenceTests(AgentCase):
         engine = self.engine(submit(ABSTAIN))
         pending = engine.create(PROJECT_A, TRACE_1)
         self.assertEqual((pending.status, pending.mode, pending.started_at), ("pending", "bounded_read_only", None))
-        self.assertEqual((pending.provider_name, pending.prompt_version), ("stub-scripted-loop", "agent-v7"))
+        self.assertEqual((pending.provider_name, pending.prompt_version), ("stub-scripted-loop", "agent-v8"))
         self.assertEqual(self.attempts.get(pending.attempt_id), pending)
         self.assertEqual((self.provider.requests, self.attempts.statuses), ([], ["pending"]))
 

@@ -740,12 +740,23 @@ class ReportCodeTests(unittest.TestCase):
         self.assertEqual(len(set(grounding.REPORT_CODES)), len(grounding.REPORT_CODES))
         self.assertEqual(
             adjustments,
-            ("relation_dropped", "clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "duplicate", "clamped_claim_priority"),
+            (
+                "relation_dropped",
+                "clamped_recovered_retry",
+                "clamped_suspicion",
+                "clamped_priority",
+                "duplicate",
+                "clamped_claim_priority",
+                "trimmed_text",  # attempt-level (attempt.trimmed_fields), never a per-candidate entry
+            ),
         )
 
     def test_only_an_adjustment_other_than_duplicate_keeps_the_candidate(self):
         kept = {code for code in grounding.REPORT_CODES if grounding.keeps_candidate(code)}
-        self.assertEqual(kept, {"relation_dropped", "clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "clamped_claim_priority"})
+        self.assertEqual(
+            kept,
+            {"relation_dropped", "clamped_recovered_retry", "clamped_suspicion", "clamped_priority", "clamped_claim_priority", "trimmed_text"},
+        )
         self.assertFalse(grounding.keeps_candidate("not_a_code"))
 
     def test_a_report_is_in_candidate_order_and_within_a_candidate_in_code_order(self):

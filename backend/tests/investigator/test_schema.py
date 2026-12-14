@@ -3,14 +3,15 @@
 import json
 import unittest
 
-from pydantic import ValidationError
-
 from agent_debugger_api.investigator.schema import (
     InvalidOutput,
     InvestigatorOutput,
     output_json_schema,
     parse_output,
+    parse_output_trimmed,
 )
+from pydantic import ValidationError
+
 from tests.investigator.factories import RESERVE, evidence, finding, output_dict, sid
 
 
@@ -26,6 +27,45 @@ def invalid_detail(raw):
     except InvalidOutput as error:
         return str(error)
     return None
+
+
+class TrimProseTests(unittest.TestCase):
+    def test_an_over_long_limitation_is_cut_with_an_ellipsis_and_kept(self):
+        output, trimmed = parse_output_trimmed(output_dict(finding(), limitations=["l" * 301, "short"]))
+        self.assertEqual(output.limitations, ("l" * 299 + "…", "short"))
+        self.assertEqual(len(output.limitations[0]), 300)
+        self.assertEqual(trimmed, ("limitations.0",))
+
+    def test_too_many_limitations_keep_the_first(self):
+        raw = output_dict(finding(limitations=["a", "b", "c", "d"]), limitations=[str(n) for n in range(7)])
+        output, trimmed = parse_output_trimmed(raw)
+        self.assertEqual(output.limitations, ("0", "1", "2", "3", "4"))
+        self.assertEqual(output.findings[0].limitations, ("a", "b", "c"))
+        self.assertEqual(trimmed, ("limitations", "findings.0.limitations"))
+
+    def test_an_over_long_explanation_is_cut(self):
+        output, trimmed = parse_output_trimmed(output_dict(finding(explanation="x" * 900)))
+        self.assertEqual(output.findings[0].explanation, "x" * 599 + "…")
+        self.assertEqual(trimmed, ("findings.0.explanation",))
+
+    def test_an_over_long_quote_is_never_trimmed(self):
+        raw = output_dict(finding(evidence=[evidence(RESERVE, "input_payload", quote="q" * 201)]))
+        self.assertEqual(invalid_detail(raw), "schema_mismatch:findings.0.evidence.0.quote:string_too_long,findings.0.evidence:too_short")
+
+    def test_evidence_ids_types_priority_and_relations_are_untouched(self):
+        relations = [{"kind": "parent_of", "from_span_id": sid(2), "to_span_id": sid(5)}] * 5
+        raw = output_dict(finding(claim_type="x" * 700, priority="p" * 700, relations=relations, limitations=["n" * 400]))
+        detail = invalid_detail(raw)
+        for path in ("findings.0.claim_type:literal_error", "findings.0.priority:literal_error", "findings.0.relations:too_long"):
+            self.assertIn(path, detail)
+        self.assertNotIn("limitations", detail)  # the prose was trimmed; the rest still fails
+
+    def test_the_input_is_not_changed_and_valid_output_reports_nothing(self):
+        raw = output_dict(finding(), limitations=["l" * 301])
+        before = json.dumps(raw)
+        self.assertEqual(parse_output_trimmed(output_dict(finding()))[1], ())
+        parse_output_trimmed(raw)
+        self.assertEqual(json.dumps(raw), before)
 
 
 class MismatchDetailTests(unittest.TestCase):
@@ -86,9 +126,8 @@ class OutputSchemaTests(unittest.TestCase):
             "seventh evidence ref": output_dict(finding(evidence=[evidence(RESERVE)] * 7)),
             "no evidence": output_dict(finding(evidence=[])),
             "sixth finding": output_dict(*[finding()] * 6),
-            "over-long explanation": output_dict(finding(explanation="x" * 601)),
             "over-long quote": output_dict(finding(evidence=[evidence(RESERVE, "error_payload", quote="q" * 201)])),
-            "over-long limitation": output_dict(finding(), limitations=["l" * 301]),
+            "empty limitation": output_dict(finding(), limitations=[""]),
             "fifth relation": output_dict(finding(relations=[{"kind": "parent_of", "from_span_id": sid(2), "to_span_id": sid(5)}] * 5)),
             "span id that is not 16 hex": output_dict(finding(suspicious_span_id="reserve")),
             "unknown category": output_dict(finding(category="root_cause")),

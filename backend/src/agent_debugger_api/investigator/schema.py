@@ -19,7 +19,11 @@ MAX_EVIDENCE = 6
 
 SpanId = Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{16}$")]
 HashPrefix = Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{12}$")]
-Limitation = Annotated[StrictStr, Field(min_length=1, max_length=300)]
+LIMITATION_CHARS = 300
+EXPLANATION_CHARS = 600
+MAX_LIMITATIONS = 5  # top level
+MAX_FINDING_LIMITATIONS = 3
+Limitation = Annotated[StrictStr, Field(min_length=1, max_length=LIMITATION_CHARS)]
 
 Verdict = Literal["findings", "no_issue_found", "insufficient_evidence"]
 Category = Literal[
@@ -79,17 +83,17 @@ class CandidateFinding(_Strict):
     claim_type: ClaimType
     suspicious_span_id: SpanId | None = None
     priority: Priority  # a proposal; grounding may lower it
-    explanation: Annotated[StrictStr, Field(min_length=1, max_length=600)]
+    explanation: Annotated[StrictStr, Field(min_length=1, max_length=EXPLANATION_CHARS)]
     evidence: Annotated[tuple[EvidenceRef, ...], Field(min_length=1, max_length=MAX_EVIDENCE)]
     relations: Annotated[tuple[Relation, ...], Field(max_length=4)] = ()
-    limitations: Annotated[tuple[Limitation, ...], Field(max_length=3)] = ()
+    limitations: Annotated[tuple[Limitation, ...], Field(max_length=MAX_FINDING_LIMITATIONS)] = ()
 
 
 class InvestigatorOutput(_Strict):
     schema_version: Literal[1]
     verdict: Verdict
     findings: Annotated[tuple[CandidateFinding, ...], Field(max_length=MAX_FINDINGS)] = ()
-    limitations: Annotated[tuple[Limitation, ...], Field(max_length=5)] = ()
+    limitations: Annotated[tuple[Limitation, ...], Field(max_length=MAX_LIMITATIONS)] = ()
 
     @model_validator(mode="after")
     def _verdict_matches_findings(self) -> InvestigatorOutput:
@@ -106,8 +110,61 @@ class InvalidOutput(Exception):
     """
 
 
+TRIMMED_TEXT = "trimmed_text"  # the attempt-level adjustment code for `trim_prose`
+
+
+def _cut(text: str, limit: int) -> str:
+    return text[: limit - 1] + "…"
+
+
+def _trim_list(container: dict, key: str, path: str, max_items: int, trimmed: list[str]) -> None:
+    items = container.get(key)
+    if not isinstance(items, list):
+        return
+    container[key] = items = list(items)  # a copy: the caller's object is never changed
+    if len(items) > max_items:
+        container[key] = items = items[:max_items]
+        trimmed.append(path)
+    for number, item in enumerate(items):
+        if isinstance(item, str) and len(item) > LIMITATION_CHARS:
+            items[number] = _cut(item, LIMITATION_CHARS)
+            trimmed.append(f"{path}.{number}")
+
+
+def trim_prose(raw: dict) -> tuple[dict, tuple[str, ...]]:
+    """Shorten the model's prose so a long note does not discard the whole answer.
+
+    Only `limitations` (top level and per finding) and a finding's `explanation`:
+    a string over its limit becomes limit-1 characters + "…", a list over its item
+    count keeps the first items. Evidence (quotes included), span IDs, fields,
+    claim types, priorities and relations are never touched, so an over-long quote
+    still fails validation. Returns a copy and the paths changed, built only from
+    schema field names and list indexes (never model text).
+    """
+    raw = dict(raw)
+    trimmed: list[str] = []
+    _trim_list(raw, "limitations", "limitations", MAX_LIMITATIONS, trimmed)
+    findings = raw.get("findings")
+    if isinstance(findings, list):
+        raw["findings"] = findings = [dict(f) if isinstance(f, dict) else f for f in findings]
+        for number, finding in enumerate(findings):
+            if not isinstance(finding, dict):
+                continue
+            explanation = finding.get("explanation")
+            if isinstance(explanation, str) and len(explanation) > EXPLANATION_CHARS:
+                finding["explanation"] = _cut(explanation, EXPLANATION_CHARS)
+                trimmed.append(f"findings.{number}.explanation")
+            _trim_list(finding, "limitations", f"findings.{number}.limitations", MAX_FINDING_LIMITATIONS, trimmed)
+    return raw, tuple(trimmed)
+
+
 def parse_output(raw: dict | str) -> InvestigatorOutput:
     """Validate a provider response: a parsed object, or text that must be one JSON object."""
+    return parse_output_trimmed(raw)[0]
+
+
+def parse_output_trimmed(raw: dict | str) -> tuple[InvestigatorOutput, tuple[str, ...]]:
+    """`parse_output`, also returning the prose paths `trim_prose` shortened before validation."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -115,8 +172,9 @@ def parse_output(raw: dict | str) -> InvestigatorOutput:
             raise InvalidOutput("not_json") from None
     if not isinstance(raw, dict):
         raise InvalidOutput("not_an_object")
+    raw, trimmed = trim_prose(raw)
     try:
-        return InvestigatorOutput.model_validate(raw)
+        return InvestigatorOutput.model_validate(raw), trimmed
     except ValidationError as error:
         raise InvalidOutput(mismatch_detail(error)) from None
 
@@ -175,7 +233,8 @@ SUBMIT_DESCRIPTION = (
     "link: an explicit span link; no tool returns these, so do not use it. "
     "A suspected_origin is rejected unless its relations connect the suspected span to the failing span, "
     "directly or step by step (two siblings connect through their parent with two parent_of relations). "
-    "Explanations are 600 characters at most, limitations 300. Send [] for a list with nothing in it."
+    f"Explanation ≤ {EXPLANATION_CHARS} characters; each limitation ≤ {LIMITATION_CHARS} characters, at most "
+    f"{MAX_FINDING_LIMITATIONS} per finding and {MAX_LIMITATIONS} overall. Send [] for an empty list."
 )
 # Checked by pydantic after the call, not by the tool schema: strict tool
 # schemas do not take them, and `title` / `default` are noise to a model.

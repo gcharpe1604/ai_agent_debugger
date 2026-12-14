@@ -52,6 +52,8 @@ export const ADJUSTMENT_LABELS = {
   clamped_suspicion: 'priority lowered, because it is a suspicion, not a recorded failure',
   clamped_priority: 'priority lowered, because the evidence is limited',
   clamped_claim_priority: 'priority lowered to the most this kind of claim can have',
+  // Attempt-level, not per claim: the model's notes were over a length limit and were cut.
+  trimmed_text: 'Some notes were shortened',
 }
 
 const upper = text => text.charAt(0).toUpperCase() + text.slice(1)

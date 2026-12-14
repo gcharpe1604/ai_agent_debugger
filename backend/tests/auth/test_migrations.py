@@ -13,7 +13,7 @@ from agent_debugger_api.db.base import Base
 from tests.postgres.harness import PostgresTestCase, alembic_config
 
 
-HEAD = "0002_create_investigations"
+HEAD = "0003_attempt_trimmed_fields"
 INVESTIGATION_TABLES = (
     "investigation_attempts",
     "investigation_steps",
@@ -102,7 +102,7 @@ class MigrationTests(PostgresTestCase):
             ["id", "user_id", "project_id", "trace_id", "status", "outcome", "failure_code", "failure_detail",
              "provider", "model_id", "prompt_version", "turns", "tool_calls", "input_tokens", "output_tokens",
              "cache_read_tokens", "cache_write_tokens", "latency_ms", "forced_submit", "grammar_cold",
-             "created_at", "started_at", "finished_at", "forced_reason", "limitations"],
+             "created_at", "started_at", "finished_at", "forced_reason", "limitations", "trimmed_fields"],
         )
         self.assertEqual(
             columns("investigation_steps"),

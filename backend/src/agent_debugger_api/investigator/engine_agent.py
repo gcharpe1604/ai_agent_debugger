@@ -50,7 +50,7 @@ from .ledger import Ledger
 from .loop import Budgets, LoopResult, StepRecord, run_loop
 from .prompts import PROMPT_VERSION
 from .provider import ToolLoopProvider
-from .schema import InvalidOutput, InvestigatorOutput, parse_output
+from .schema import InvalidOutput, InvestigatorOutput, parse_output_trimmed
 from .tools import ToolContext
 from .trace_index import MAX_INDEX_SPANS, TraceIndex, TraceTooLarge
 from .triage import Overview, build_overview
@@ -143,7 +143,7 @@ class AgentInvestigator:
                 return self._fail(attempt, result.failure_code, detail, steps, **counters)
 
             try:
-                output = parse_output(result.final_args)
+                output, trimmed = parse_output_trimmed(result.final_args)
             except InvalidOutput as error:
                 return self._fail(attempt, "invalid_output", str(error), steps, **counters)
             counters["candidate_count"] = len(output.findings)
@@ -159,6 +159,7 @@ class AgentInvestigator:
                     "findings": grounded.findings,
                     "grounding_report": grounded.report,
                     "limitations": grounded.limitations,
+                    "trimmed_fields": trimmed,
                     "has_failure_findings": grounded.has_failure_findings,
                     "span_names": _span_names(index, grounded.findings),
                     "finished_at": self._now_ns(),

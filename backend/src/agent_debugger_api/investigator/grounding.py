@@ -127,6 +127,7 @@ AdjustmentCode = Literal[
     "clamped_priority",  # A3
     "duplicate",  # A4
     "clamped_claim_priority",  # A5
+    "trimmed_text",  # attempt-level, not per candidate: `schema.trim_prose` shortened prose (attempt.trimmed_fields)
 ]
 Outcome = Literal["findings", "no_issue_found", "insufficient_evidence"]
 

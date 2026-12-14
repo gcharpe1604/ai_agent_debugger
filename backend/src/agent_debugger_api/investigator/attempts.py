@@ -75,6 +75,8 @@ class AnalysisAttempt(BaseModel):
     tool_calls: int = 0  # reader tool calls that ran, errors and duplicates included
     forced_submit: bool = False
     forced_reason: str | None = None  # a `loop.ForcedReason`
+    # `schema.trim_prose`: the prose paths shortened before validation (adjustment `trimmed_text`).
+    trimmed_fields: tuple[str, ...] = ()
 
     candidate_count: int = 0  # findings the model proposed, before grounding
     findings: tuple[GroundedFinding, ...] = ()

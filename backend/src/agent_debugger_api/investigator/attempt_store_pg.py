@@ -120,6 +120,7 @@ def _attempt_values(attempt: AnalysisAttempt) -> dict[str, Any]:
         "forced_submit": attempt.forced_submit,
         "forced_reason": attempt.forced_reason,
         "limitations": _clean(list(attempt.limitations)),
+        "trimmed_fields": list(attempt.trimmed_fields),
         "started_at": attempt.started_at,
         "finished_at": attempt.finished_at,
     }
@@ -282,6 +283,7 @@ def _attempt(row, findings: list, report: list) -> AnalysisAttempt:
         findings=tuple(grounded),
         grounding_report=entries,
         limitations=tuple(row.limitations),
+        trimmed_fields=tuple(row.trimmed_fields),
         has_failure_findings=any(finding.claim_type != "recovered_failure" for finding in grounded),
         span_names=span_names,
         created_at=row.created_at,
