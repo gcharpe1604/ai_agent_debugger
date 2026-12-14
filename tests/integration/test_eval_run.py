@@ -31,6 +31,44 @@ class ScriptedEvalTests(unittest.TestCase):
                 stdout.getvalue(),
             )
 
+    def test_default_name_has_time_and_provider_and_never_overwrites(self):
+        at = datetime.datetime(2026, 12, 14, 9, 48, 7)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            unittest.mock.patch.object(run_eval, "ROOT", Path(folder)),
+            unittest.mock.patch.object(run_eval, "now", return_value=at),
+        ):
+            argv = ["--scenarios", "E1", "--runs", "1"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(run_eval.main(argv), 0)
+            out = (
+                Path(folder) / "docs" / "eval" / "eval-2026-12-14-094807-scripted.json"
+            )
+            first = out.read_text(encoding="utf-8")
+            # a second run in the same second is refused and leaves the first files alone
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(run_eval.main(argv), 4)
+            self.assertIn("refusing to overwrite", stdout.getvalue())
+            self.assertEqual(out.read_text(encoding="utf-8"), first)
+            self.assertEqual(
+                sorted(p.name for p in out.parent.iterdir()),
+                [out.name, out.with_suffix(".md").name],
+            )
+
+    def test_an_existing_out_path_is_refused_before_any_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "eval.json"
+            out.with_suffix(".md").write_text("keep", encoding="utf-8")
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                unittest.mock.patch.object(run_eval, "run") as run,
+            ):
+                self.assertEqual(run_eval.main(["--out", str(out)]), 4)
+            run.assert_not_called()
+            self.assertEqual(out.with_suffix(".md").read_text(encoding="utf-8"), "keep")
+            self.assertFalse(out.exists())
+
     def test_every_scenario_passes_three_of_three_with_the_fixed_scripts(self):
         code, data, markdown, _ = self.run_eval("--runs", "3")
         self.assertEqual(code, 0)

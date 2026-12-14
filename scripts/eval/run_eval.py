@@ -7,7 +7,9 @@ Run from the repo root:
 
 Each run is one AgentInvestigator.investigate with the default budgets on an in-memory trace
 store and attempt store (no database), as `scripts/investigator_smoke.py` does. A run that fails
-or raises is recorded and the eval goes on. Writes --out (JSON) and the same path with `.md`.
+or raises is recorded and the eval goes on. Writes --out (JSON) and the same path with `.md`;
+the default is docs/eval/eval-<YYYY-MM-DD>-<HHMMSS>-<provider>.json. An existing file is never
+overwritten: the run is refused before any model call.
 
 --provider anthropic needs ANTHROPIC_API_KEY (read by the SDK) and costs real tokens; it makes
 one schema warm-up call first. Never printed or written: the key, prompts, payloads, the model's
@@ -154,8 +156,19 @@ def run(
     return summary
 
 
+def now() -> datetime.datetime:
+    return datetime.datetime.now()
+
+
+def default_out(provider: str, at: datetime.datetime) -> Path:
+    return ROOT / "docs" / "eval" / f"eval-{at:%Y-%m-%d-%H%M%S}-{provider}.json"
+
+
+def existing(out: Path) -> list[Path]:
+    return [path for path in (out, out.with_suffix(".md")) if path.exists()]
+
+
 def main(argv: list[str] | None = None, *, client=None) -> int:
-    today = datetime.date.today().isoformat()
     parser = argparse.ArgumentParser(
         description="Investigator eval, scenarios E1 to E8."
     )
@@ -173,7 +186,7 @@ def main(argv: list[str] | None = None, *, client=None) -> int:
         "--out",
         type=Path,
         default=None,
-        help="JSON path; the Markdown goes next to it (default docs/eval/eval-<date>[-scripted].json)",
+        help="JSON path; the Markdown goes next to it (default docs/eval/eval-<date>-<HHMMSS>-<provider>.json); never overwritten",
     )
     args = parser.parse_args(argv)
     if args.runs < 1:
@@ -185,8 +198,13 @@ def main(argv: list[str] | None = None, *, client=None) -> int:
     ):
         print("error: ANTHROPIC_API_KEY is not set")
         return 3
-    suffix = "" if args.provider == "anthropic" else f"-{args.provider}"
-    out = args.out or ROOT / "docs" / "eval" / f"eval-{today}{suffix}.json"
+    out = args.out or default_out(args.provider, now())
+    taken = existing(out)
+    if taken:
+        print(
+            f"error: {', '.join(map(str, taken))} already exists; refusing to overwrite (choose another --out)"
+        )
+        return 4
     run(args.scenarios, args.runs, args.provider, out, client=client)
     return 0
 
