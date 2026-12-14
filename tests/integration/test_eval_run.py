@@ -1,0 +1,107 @@
+"""`scripts/eval/run_eval.py` with the scripted provider: E1 to E8 end to end, no network, no database."""
+
+import contextlib
+import datetime
+import io
+import json
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "eval"))
+
+import run_eval
+
+
+class ScriptedEvalTests(unittest.TestCase):
+    def run_eval(self, *argv):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "eval.json"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = run_eval.main([*argv, "--out", str(out)])
+            return (
+                code,
+                json.loads(out.read_text(encoding="utf-8")),
+                out.with_suffix(".md").read_text(encoding="utf-8"),
+                stdout.getvalue(),
+            )
+
+    def test_every_scenario_passes_three_of_three_with_the_fixed_scripts(self):
+        code, data, markdown, _ = self.run_eval("--runs", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            {
+                sid: (s["passes"], s["runs"])
+                for sid, s in data["summary"]["scenarios"].items()
+            },
+            {f"E{n}": (3, 3) for n in range(1, 9)},
+        )
+        self.assertEqual(
+            data["summary"]["gate"], {"scenarios_pass": True, "median_latency_ok": True}
+        )
+        self.assertEqual(data["summary"]["grounding_drop_rate"], 0.0)
+        self.assertEqual(len(data["runs"]), 24)
+        self.assertEqual(data["meta"]["provider"], "scripted")
+        self.assertEqual(data["meta"]["date"], datetime.date.today().isoformat())
+        self.assertIn("| E8 |", markdown)
+
+    def test_runs_report_what_the_spec_asks_for(self):
+        _, data, _, _ = self.run_eval("--scenarios", "E1,E2", "--runs", "1")
+        e2 = data["runs"][1]
+        self.assertEqual(
+            (
+                e2["scenario"],
+                e2["outcome"],
+                e2["kept"],
+                e2["rejected"],
+                e2["turns"],
+                e2["tool_calls"],
+            ),
+            ("E2", "findings", 1, 0, 3, 2),
+        )
+        for key in (
+            "reason",
+            "rejection_codes",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "model_latency_ms",
+            "wall_ms",
+        ):
+            self.assertIn(key, e2)
+
+    def test_a_broken_scenario_is_recorded_and_the_next_one_still_runs(self):
+        original = run_eval.scripted_provider
+        run_eval.scripted_provider = lambda sid: (
+            (_ for _ in ()).throw(RuntimeError("boom"))
+            if sid == "E1"
+            else original(sid)
+        )
+        try:
+            _, data, _, _ = self.run_eval("--scenarios", "E1,E3", "--runs", "1")
+        finally:
+            run_eval.scripted_provider = original
+        self.assertEqual(
+            [(r["scenario"], r["passed"], r["reason"]) for r in data["runs"]],
+            [
+                ("E1", False, "harness error: RuntimeError"),
+                ("E3", True, "inconsistency HIGH quoting 14 days and 30 days"),
+            ],
+        )
+
+    def test_unknown_scenario_and_missing_key_are_refused(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            run_eval.main(["--scenarios", "E9"])
+        with (
+            unittest.mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": ""}),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(run_eval.main(["--provider", "anthropic"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
