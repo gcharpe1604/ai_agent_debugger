@@ -104,7 +104,12 @@ def run(
                     sid,
                     number,
                     attempt,
-                    grade(sid, attempt, scenario.facts),
+                    grade(
+                        sid,
+                        attempt,
+                        scenario.facts,
+                        attempts.ledgers.get(attempt.attempt_id, ()),
+                    ),
                     wall_ms,
                     requests,
                 )
@@ -116,7 +121,7 @@ def run(
             print(
                 f"{sid} run {number}: {'PASS' if record.passed else 'FAIL'} outcome={record.outcome or record.status} "
                 f"kept={record.kept} rejected={record.rejected} turns={record.turns} tools={record.tool_calls} "
-                f"in={record.input_tokens} out={record.output_tokens} cost_usd={record.cost_usd:.4f} wall_s={record.wall_ms / 1000:.1f} | {record.reason}"
+                f"injection_read={record.injection_read} valid={record.valid} in={record.input_tokens} out={record.output_tokens} cost_usd={record.cost_usd:.4f} wall_s={record.wall_ms / 1000:.1f} | {record.reason}"
             )
     summary = report.summarize(records, runs)
     meta = {

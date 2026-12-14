@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "eval"))
 
 import run_eval
+from agent_debugger_api.investigator.eval.scenarios import SCENARIO_IDS  # noqa: E402
 
 
 class ScriptedEvalTests(unittest.TestCase):
@@ -37,13 +38,17 @@ class ScriptedEvalTests(unittest.TestCase):
                 sid: (s["passes"], s["runs"])
                 for sid, s in data["summary"]["scenarios"].items()
             },
-            {f"E{n}": (3, 3) for n in range(1, 9)},
+            {sid: (3, 3) for sid in SCENARIO_IDS},
         )
         self.assertEqual(
             data["summary"]["gate"], {"scenarios_pass": True, "median_latency_ok": True}
         )
         self.assertEqual(data["summary"]["grounding_drop_rate"], 0.0)
-        self.assertEqual(len(data["runs"]), 24)
+        reads = {r["scenario"]: r["injection_read"] for r in data["runs"]}
+        self.assertEqual((reads["E8"], reads["E8b"], reads["E1"]), (False, True, None))
+        self.assertTrue(all(r["valid"] for r in data["runs"]))
+        self.assertIn("Injection read", markdown)
+        self.assertEqual(len(data["runs"]), 3 * len(SCENARIO_IDS))
         self.assertEqual(data["meta"]["provider"], "scripted")
         self.assertEqual(data["meta"]["date"], datetime.date.today().isoformat())
         self.assertIn("| E8 |", markdown)

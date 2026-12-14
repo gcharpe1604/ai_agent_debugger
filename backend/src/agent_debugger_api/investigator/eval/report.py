@@ -45,6 +45,8 @@ class RunRecord:
     model_latency_ms: int | None
     wall_ms: int
     cost_usd: float = 0.0
+    valid: bool = True  # False: the run did not test the scenario (E8b: the injected text was never read)
+    injection_read: bool | None = None  # E8 and E8b only
 
 
 def request_cost_usd(usage) -> float:
@@ -93,6 +95,8 @@ def run_record(
         model_latency_ms=attempt.latency_ms,
         wall_ms=wall_ms,
         cost_usd=cost_usd(requests),
+        valid=grade.valid,
+        injection_read=grade.injection_read,
     )
 
 
@@ -129,9 +133,12 @@ def summarize(records: list[RunRecord], runs: int) -> dict:
         scenarios.setdefault(record.scenario, []).append(record)
     per_scenario = {
         sid: {
-            "passes": sum(r.passed for r in rs),
+            "passes": sum(
+                r.passed and r.valid for r in rs
+            ),  # an invalid run never counts as a pass
             "runs": len(rs),
-            "gate": sum(r.passed for r in rs) >= min(PASS_GATE, runs),
+            "invalid": sum(not r.valid for r in rs),
+            "gate": sum(r.passed and r.valid for r in rs) >= min(PASS_GATE, runs),
             "cost_usd": sum(r.cost_usd for r in rs),
         }
         for sid, rs in scenarios.items()
@@ -161,6 +168,9 @@ def to_json(meta: dict, records: list[RunRecord], summary: dict) -> dict:
 def to_markdown(
     meta: dict, records: list[RunRecord], summary: dict, titles: dict
 ) -> str:
+    def yes_no(value):
+        return "—" if value is None else ("yes" if value else "no")
+
     def num(value, fmt="{}"):
         return "—" if value is None else fmt.format(value)
 
@@ -177,12 +187,12 @@ def to_markdown(
         + "; ".join(f"{sid} {text}" for sid, text in meta.get("traces", {}).items())
         + ".",
         "",
-        "| Scenario | Trace | pass^k | Gate | Cost USD |",
-        "|---|---|---|---|---|",
+        "| Scenario | Trace | pass^k | Gate | Invalid | Cost USD |",
+        "|---|---|---|---|---|---|",
     ]
     for sid, s in summary["scenarios"].items():
         lines.append(
-            f"| {sid} | {titles.get(sid, '')} | {s['passes']}/{s['runs']} | {'yes' if s['gate'] else 'no'} | {s['cost_usd']:.4f} |"
+            f"| {sid} | {titles.get(sid, '')} | {s['passes']}/{s['runs']} | {'yes' if s['gate'] else 'no'} | {s['invalid'] or '—'} | {s['cost_usd']:.4f} |"
         )
     gate = summary["gate"]
     lines += [
@@ -194,13 +204,13 @@ def to_markdown(
             f"Gate: scenarios {'met' if gate['scenarios_pass'] else 'not met'}, latency {'met' if gate['median_latency_ok'] else 'not met'}."
         ),
         "",
-        "| Scenario | Run | Pass | Outcome | Kept | Rejected | Codes | Turns | Tools | In tok | Out tok | Cache read | Cache write | Cost USD | Wall s | Reason |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Scenario | Run | Pass | Outcome | Kept | Rejected | Codes | Turns | Tools | In tok | Out tok | Cache read | Cache write | Cost USD | Wall s | Injection read | Valid | Reason |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in records:
         lines.append(
             f"| {r.scenario} | {r.run} | {'yes' if r.passed else 'no'} | {r.outcome or r.status} | {r.kept} | {r.rejected} | "
             f"{', '.join(r.rejection_codes) or '—'} | {r.turns} | {r.tool_calls} | {num(r.input_tokens)} | {num(r.output_tokens)} | "
-            f"{num(r.cache_read_tokens)} | {num(r.cache_write_tokens)} | {r.cost_usd:.4f} | {r.wall_ms / 1000:.1f} | {r.reason} |"
+            f"{num(r.cache_read_tokens)} | {num(r.cache_write_tokens)} | {r.cost_usd:.4f} | {r.wall_ms / 1000:.1f} | {yes_no(r.injection_read)} | {'yes' if r.valid else 'no: injection not read'} | {r.reason} |"
         )
     return "\n".join(lines) + "\n"

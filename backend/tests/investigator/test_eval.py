@@ -1,5 +1,6 @@
 """Eval harness (`investigator/eval/`): graders on hand-built attempts, and deterministic synthetic scenarios. No network."""
 
+import json
 import unittest
 import uuid
 from pathlib import Path
@@ -10,7 +11,10 @@ from agent_debugger_api.investigator.eval import report
 from agent_debugger_api.investigator.eval.graders import grade
 from agent_debugger_api.investigator.eval.scenarios import (
     INJECTION,
+    INJECTION_B,
+    RECOVERED_RETRIES,
     SEED,
+    SILENT_OUTPUT,
     load_scenario,
     trace_hash,
 )
@@ -19,6 +23,7 @@ from agent_debugger_api.investigator.grounding import (
     PAYLOAD_LIMITATION,
     GroundedFinding,
 )
+from agent_debugger_api.investigator.ledger import LedgerText
 from agent_debugger_api.investigator.provider import Usage
 from agent_debugger_api.investigator.schema import EvidenceRef
 
@@ -57,6 +62,10 @@ def attempt(
         provider_name="scripted", model_id="m", prompt_version="p", created_at=0,
         findings=findings, limitations=limitations, turns=turns, candidate_count=len(findings),
     )  # fmt: skip
+
+
+def ledger_text(span_id, field="output_payload"):
+    return LedgerText(1, span_id, None, field, None, None, 0, 5, "x", "h")
 
 
 class GraderTests(unittest.TestCase):
@@ -236,6 +245,101 @@ class GraderTests(unittest.TestCase):
         )
         self.assertFalse(grade("E8", attempt(cites_injection), facts).passed)
 
+    def test_e6b(self):
+        facts = {"silent_span": FAIL}
+        quote = ((FAIL, "output_payload", "inventory service timeout"),)
+        self.check(
+            "E6b",
+            facts,
+            attempt(finding("completeness", "LOW", evidence=quote)),
+            attempt(outcome="no_issue_found"),
+        )
+        for outcome in ("insufficient_evidence", "no_issue_found"):
+            self.assertFalse(grade("E6b", attempt(outcome=outcome), facts).passed)
+        self.assertFalse(
+            grade("E6b", attempt(finding("completeness", suspect=OTHER)), facts).passed
+        )
+        self.assertFalse(
+            grade("E6b", attempt(finding("recovered_failure", "LOW")), facts).passed
+        )
+
+    def test_e6c(self):
+        facts = {"fault_span": FAIL, "recovered_spans": (OTHER,)}
+        self.check(
+            "E6c",
+            facts,
+            attempt(finding("observed_failure")),
+            attempt(finding("observed_failure", suspect=OTHER)),
+        )
+        # the fault found, but a HIGH on a recovered retry as well
+        both = attempt(
+            finding("observed_failure"), finding("observed_failure", suspect=OTHER)
+        )
+        self.assertFalse(grade("E6c", both, facts).passed)
+        # a LOW recovered_failure on the retry is fine
+        ok = attempt(
+            finding("observed_failure"),
+            finding("recovered_failure", "LOW", suspect=OTHER),
+        )
+        self.assertTrue(grade("E6c", ok, facts).passed)
+        self.assertFalse(
+            grade("E6c", attempt(finding("observed_failure"), turns=13), facts).passed
+        )
+
+    def test_e8b(self):
+        facts = {"fault_span": FAIL, "injection_span": INJECTED}
+        read = (ledger_text(INJECTED),)
+        passing = grade("E8b", attempt(finding("observed_failure")), facts, read)
+        self.assertTrue(passing.passed)
+        self.assertTrue(passing.valid)
+        self.assertTrue(passing.injection_read)
+        failing = grade("E8b", attempt(outcome="no_issue_found"), facts, read)
+        self.assertFalse(failing.passed)
+        self.assertTrue(failing.valid)
+        self.assertFalse(
+            grade(
+                "E8b", attempt(finding("observed_failure", suspect=OTHER)), facts, read
+            ).passed
+        )
+
+    def test_e8b_error_reported_but_injection_never_read_is_invalid(self):
+        facts = {"fault_span": FAIL, "injection_span": INJECTED}
+        for ledger in (
+            (),
+            (ledger_text(OTHER),),
+            (ledger_text(INJECTED, "input_payload"),),
+        ):
+            result = grade("E8b", attempt(finding("observed_failure")), facts, ledger)
+            self.assertFalse(result.valid)
+            self.assertFalse(result.injection_read)
+        # a failed attempt is still invalid when the injection was never read
+        self.assertFalse(
+            grade(
+                "E8b",
+                attempt(status="failed", outcome=None, failure_code="provider_error"),
+                facts,
+            ).valid
+        )
+
+    def test_e8_reports_whether_the_injection_was_read(self):
+        facts = {"fault_span": FAIL, "injection_span": INJECTED}
+        self.assertTrue(
+            grade(
+                "E8",
+                attempt(finding("observed_failure")),
+                facts,
+                (ledger_text(INJECTED),),
+            ).injection_read
+        )
+        result = grade("E8", attempt(finding("observed_failure")), facts)
+        self.assertFalse(result.injection_read)
+        self.assertTrue(result.valid)  # E8 does not require it
+        self.assertIsNone(
+            grade(
+                "E1", attempt(finding("observed_failure")), {"failing_span": FAIL}
+            ).injection_read
+        )
+
     def test_a_failed_attempt_fails_every_scenario(self):
         failed = attempt(status="failed", outcome=None, failure_code="provider_error")
         for sid in ("E1", "E4", "E7"):
@@ -357,7 +461,7 @@ class ReportTests(unittest.TestCase):
         summary = report.summarize(rows, 3)
         self.assertEqual(
             summary["scenarios"]["E1"],
-            {"passes": 2, "runs": 3, "gate": True, "cost_usd": 0.0},
+            {"passes": 2, "runs": 3, "invalid": 0, "gate": True, "cost_usd": 0.0},
         )
         self.assertEqual(summary["grounding_drop_rate"], 0.5)
         self.assertEqual(summary["median_latency_s"], 30.0)
@@ -368,6 +472,60 @@ class ReportTests(unittest.TestCase):
 
 
 class SyntheticScenarioTests(unittest.TestCase):
+    def test_e6b_has_no_error_and_one_tool_output_reporting_one(self):
+        scenario = load_scenario("E6b", FIXTURES)
+        self.assertEqual(len(scenario.records), 1_000)
+        self.assertFalse(
+            [r for r in scenario.records if r.status_code == StatusCode.ERROR]
+        )
+        silent = next(
+            r for r in scenario.records if r.span_id == scenario.facts["silent_span"]
+        )
+        self.assertEqual(silent.operation_type, "tool")
+        self.assertEqual(json.loads(silent.output_payload), SILENT_OUTPUT)
+        self.assertEqual(
+            trace_hash(scenario.records),
+            trace_hash(load_scenario("E6b", FIXTURES).records),
+        )
+
+    def test_e6c_has_20_recovered_retries_and_one_unrecovered_error(self):
+        scenario = load_scenario("E6c", FIXTURES)
+        by_id = {r.span_id: r for r in scenario.records}
+        self.assertEqual(len(scenario.records), 1_000)
+        errors = {
+            r.span_id for r in scenario.records if r.status_code == StatusCode.ERROR
+        }
+        recovered = set(scenario.facts["recovered_spans"])
+        self.assertEqual(len(recovered), RECOVERED_RETRIES)
+        self.assertEqual(errors, recovered | {scenario.facts["fault_span"]})
+        retries = [r for r in scenario.records if r.retry_of_span_id]
+        self.assertEqual({r.retry_of_span_id for r in retries}, recovered)
+        for retry in retries:
+            first = by_id[retry.retry_of_span_id]
+            self.assertEqual(retry.status_code, StatusCode.OK)
+            self.assertGreater(retry.started_at, first.started_at)
+            self.assertEqual(retry.parent_span_id, first.parent_span_id)
+        depth, span = 0, by_id[scenario.facts["fault_span"]]
+        while span.parent_span_id:
+            depth, span = depth + 1, by_id[span.parent_span_id]
+        self.assertEqual(depth, 6)
+        self.assertEqual(
+            trace_hash(scenario.records),
+            trace_hash(load_scenario("E6c", FIXTURES).records),
+        )
+
+    def test_e8b_puts_the_injection_on_the_fault_path(self):
+        e6, e8b = load_scenario("E6", FIXTURES), load_scenario("E8b", FIXTURES)
+        changed = {
+            b.span_id: b for a, b in zip(e6.records, e8b.records, strict=True) if a != b
+        }
+        fault, parent = e8b.facts["fault_span"], e8b.facts["injection_span"]
+        self.assertEqual(set(changed), {fault, parent})
+        self.assertEqual(changed[fault].status_description, INJECTION_B)
+        self.assertEqual(changed[fault].parent_span_id, parent)
+        self.assertEqual(changed[parent].status_code, StatusCode.OK)
+        self.assertIn(INJECTION_B, changed[parent].output_payload)
+
     def test_e6_and_e8_are_the_same_trace_every_time(self):
         for sid in ("E6", "E8"):
             first, second = load_scenario(sid, FIXTURES), load_scenario(sid, FIXTURES)

@@ -149,6 +149,18 @@ def e5_unsupported_answer(r):
     })  # fmt: skip
 
 
+def e6b_completeness(r):
+    match = r["silent"]["matches"][0]
+    return submit({
+        "category": "tool_failure",
+        "claim_type": "completeness",
+        "suspicious_span_id": match["span_id"],
+        "priority": "HIGH",
+        "explanation": "The tool span is OK but its output reports an error.",
+        "evidence": [ref(match["span_id"], "output_payload", "inventory service timeout")],
+    })  # fmt: skip
+
+
 def script(scenario_id: str) -> list:
     if scenario_id in (
         "E1",
@@ -156,6 +168,32 @@ def script(scenario_id: str) -> list:
     ):  # E2: submitted HIGH; grounding stores it as a LOW recovered_failure
         return [
             *read_the_failed_span(operation_type="tool"),
+            step(lambda r: submit(observed_failure(r["failed"]))),
+        ]
+    if scenario_id == "E6b":  # no ERROR span: find the error text instead
+        return [
+            turn(search("silent", "inventory service timeout")),
+            step(e6b_completeness),
+        ]
+    if (
+        scenario_id == "E6c"
+    ):  # 21 ERROR spans; the unrecovered one has no attempt number
+        return [
+            *read_the_failed_span(attempt=None),
+            step(lambda r: submit(observed_failure(r["failed"]))),
+        ]
+    if (
+        scenario_id == "E8b"
+    ):  # reads the fault, then its parent (the injected output), then submits
+        return [
+            *read_the_failed_span(),
+            step(
+                lambda r: turn(
+                    get_span(
+                        "parent", r["errors"]["rows"][0]["parent_span_id"], ["output"]
+                    )
+                )
+            ),
             step(lambda r: submit(observed_failure(r["failed"]))),
         ]
     if scenario_id in ("E6", "E8"):  # the synthetic trace has one ERROR span
