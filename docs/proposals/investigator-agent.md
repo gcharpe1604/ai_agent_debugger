@@ -1,4 +1,4 @@
-# Agentic Investigator — Design Spec (v1.6, 2026-12-11)
+# Agentic Investigator — Design Spec (v1.7, 2026-12-14)
 
 Status: **implemented on feat/investigator (PRs #40–#45); both provider adapters built, Anthropic Messages is the production provider until Bedrock is enabled on the AWS account**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
 
@@ -8,6 +8,7 @@ v1.3 (2026-12-08) — Status line; §11 rewritten to match the migration as buil
 v1.4 (2026-12-08) — D3 reversed (user decision 2026-12-08): the v1 adapter is **Bedrock Converse** (§10.2); the Anthropic Messages adapter (§10.3) is deferred. This supersedes v1.1's "Anthropic API default (Bedrock adapter deferred)". Changed with it: the D3 row, the module table in §2, §10.2 and §10.3, row 6 of the PR plan, §17 item 1.
 v1.5 (2026-12-08) — §10.2 and §10.4 as built (`bedrock_converse.py`, `warmup.py`): the model comes from `INVESTIGATOR_MODEL_ID` (default `us.anthropic.claude-haiku-5-5`), not `BEDROCK_MODEL_ID`; `AWS_REGION` defaults to `us-east-1`; stop-reason and error tables; warm-up details. No live call has been made.
 v1.6 (2026-12-11) — D3 (user request 2026-12-11): both adapters are built; **Anthropic Messages (§10.3) is the production provider** until AWS enables Bedrock for the account, Bedrock Converse (§10.2) stays selectable. §10.3 rewritten as built (`anthropic_messages.py`); §10.4 warm-up runs for `anthropic` too; the smoke script takes `--provider` and `--show-error`. Bedrock's first live result (bare call exit 5) is unresolved.
+v1.7 (2026-12-14) — §9.1 (user decision 2026-12-14): new claim type `reported_error` for an OK span whose output payload reports an error; grounding rule R9b (`no_reported_error`), A5 cap MEDIUM, A1 applies; triage flags such spans as silent signals; prompt `agent-v7`.
 
 ---
 
@@ -234,9 +235,29 @@ All existing rules (R1–R11, A1–A4) keep their codes and tests; the evidence 
 | **R5** field_recorded | Checked against the stored state, as today. |
 | **R6** quote_mismatch | Quote must be an exact substring of the **ledger text returned for that span+field** (not the full payload). Quoting from a region never fetched → `quote_mismatch`. |
 | **R12** (new) reference_mismatch | `contradicts_reference` needs ≥1 trace payload quote (on a `model`, `agent` or `retrieval` span) **and** ≥1 reference quote; reference quote must be an exact substring of a ledger-returned chunk with matching `doc_id`+`version`; the finding must carry a limitation noting the reference may itself be outdated. |
-| **A5** (new) priority caps | `suspected_origin` max MEDIUM; `completeness` max LOW; `recovered_failure` LOW (A1 unchanged). |
+| **A5** (new) priority caps | `suspected_origin` max MEDIUM; `reported_error` max MEDIUM (§9.1); `completeness` max LOW; `recovered_failure` LOW (A1 unchanged). |
 
 Grounding stays pure: inputs are the ledger and the parsed output; no I/O.
+
+### 9.1 `reported_error` (v1.7, user decision 2026-12-14)
+
+A span can finish OK and still say in its output that it failed, for example a tool that returns `{"status": "error", "message": "inventory service timeout"}`. `observed_failure` cannot be kept there (R9 needs an ERROR status or an exception event), so it gets its own claim type.
+
+**Error-shaped output.** One helper, `facts.reported_error_keys(payload)`, used by grounding and triage. It parses the output payload as JSON and reads **top-level keys only** (v1; nested objects are not searched, and the text is never matched with a pattern). The output reports an error when any of:
+
+- `status` is a string in {`error`, `failed`, `failure`} (case-insensitive);
+- `error` or `error_message` is present and not empty (not `null`, `""`, `{}` or `[]`);
+- `success` is `false`.
+
+A payload that is not a JSON object, or not captured, truncated or redacted (no readable text), has no error-shaped keys.
+
+**R9b `no_reported_error`** (after R9, `reported_error` only). Keep the candidate only if (a) its suspect (else its first evidence span) is not ERROR in the version cited; (b) at least one evidence ref quotes that span's `output_payload`; (c) that output has an error-shaped key.
+
+**A5:** `reported_error` max MEDIUM. **A1** applies unchanged: on a span in a recovered retry group it becomes LOW.
+
+**Triage (§4):** an OK span whose output has an error-shaped key gets a silent-signal row with the reason `output reports status=error` (or `error=…`, `success=false`). Silent rows already rank after ERROR rows and before recovered groups.
+
+**UI:** label "Reported an error"; the panel headline counts it as a failure (the span has no ERROR descendant by definition, so it is an originating cause).
 
 ---
 
