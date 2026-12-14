@@ -8,6 +8,13 @@ payloads, to `POST /api/v1/traces` (see Durable export), with the API key from
 `AGENT_DEBUGGER_API_KEY` as a bearer token.
 See [normal development setup](../../docs/local-development.md).
 
+Users install the published package (`pip install ai-agent-debugger-sdk`). To work on the SDK itself, install
+this checkout in editable mode from the repository root:
+
+```powershell
+python -m pip install -e sdk/python
+```
+
 ## Public API
 
 ```python

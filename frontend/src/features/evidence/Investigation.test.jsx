@@ -334,12 +334,6 @@ describe('details', () => {
     await user.click(inPanel().getByRole('button', { name: 'Retry step read' }))
     expect(await inPanel().findByRole('list', { name: 'Investigation steps' })).toBeTruthy()
   })
-  it('has no steps for a single-call attempt', async () => {
-    const user = await shown(attempt())
-    await details(user)
-    expect(inPanel().getByRole('heading', { name: /^Verification/ })).toBeTruthy()
-    expect(inPanel().queryByText(/How it investigated/)).toBeNull()
-  })
 })
 
 describe('the panel in the trace', () => {

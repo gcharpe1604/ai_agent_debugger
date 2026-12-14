@@ -8,6 +8,8 @@ The goal is to help developers understand how an AI agent reached a particular r
 
 **Working end to end and deployed.** An agent instrumented with the SDK sends traces over HTTPS with an API key; they go through Kafka into ClickHouse and are read back in the web UI. Production runs on one Vultr VM: https://ai-agent-debugger.duckdns.org.
 
+Install the SDK from PyPI: `pip install ai-agent-debugger-sdk` (contributors: see [`sdk/python/DEVELOPMENT.md`](./sdk/python/DEVELOPMENT.md)).
+
 | Area | Status |
 |---|---|
 | Python SDK on OpenTelemetry | Implemented. Batched export of ended spans to `POST /api/v1/traces` with a bearer API key; input and output payloads are redacted and size-limited |

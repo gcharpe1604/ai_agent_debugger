@@ -1,6 +1,6 @@
 # Agentic Investigator — Design Spec (v1.7, 2026-12-14)
 
-Status: **implemented on feat/investigator (PRs #40–#45); both provider adapters built, Anthropic Messages is the production provider until Bedrock is enabled on the AWS account**. Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts. Main-repo code referenced here is on `feat/investigator` (not `main`) unless stated.
+Status: **Implemented on main. Tool loop is the only path. Providers: Anthropic Messages (production), Bedrock Converse (built, waiting on AWS). Evaluation harness: investigator/eval/ (§15). reported_error added in v1.7.** Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts.
 
 Changelog: v1.1 (2026-12-07 late) — open questions §17 decided: Anthropic API default (Bedrock adapter deferred), no single-call fallback, no compaction in v1 (hard context ceiling instead), daily caps 20/user and 200/global, ledger retention tied to the attempt.
 v1.2 (2026-12-08) — §6.2: `context_exceeded` fails the attempt with code `context_exceeded`, with no forced submit (user decision 2026-12-08); §5.2: tool results name their fields as evidence does (`input_payload`, `output_payload`, `error_payload`).

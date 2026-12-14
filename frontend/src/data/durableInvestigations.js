@@ -31,7 +31,6 @@ const REFUSALS = {
   user_daily_limit: limit => `You have used all ${limit ?? 'of your'} investigations for the last 24 hours. Try again later.`,
   global_daily_limit: () => 'The service has reached its investigation limit for the last 24 hours. Try again later.',
 }
-const SNAPSHOT_LIMITATION = 'Grounding checked that every cited span, field and quote exists in the analyzed snapshot. It does not prove the explanation or a cause.'
 const LEDGER_LIMITATION = 'Grounding checked that every cited span, field and quote is in what the investigation read from this trace. It does not prove the explanation or a cause.'
 // The scripted provider abstains with this limitation. It describes the provider, not the trace, so it is shown apart.
 const SCRIPTED_NOTE = "No model was called: INVESTIGATOR_PROVIDER is 'scripted'."
@@ -83,10 +82,9 @@ function recordedValue(evidence, versions) {
 }
 
 function citationView(evidence, index, { spanNames, versions }, findingId) {
-  // The single-call path returns the analyzed value; the agent path returns the quote only.
-  const value = typeof evidence.cited_value === 'string' ? evidence.cited_value : evidence.quote
-  const quote = evidence.quote ?? evidence.cited_value
-  const start = typeof value === 'string' && quote != null ? value.indexOf(quote) : -1
+  // The tool loop returns the quote only.
+  const quote = evidence.quote
+  const start = typeof quote === 'string' ? 0 : -1
   const detail = evidence.key ? ` · ${evidence.key}` : evidence.event_index != null ? ` · ${evidence.event_index}` : ''
   return {
     id: `${findingId}-e${index + 1}`, label: `${fieldLabel(evidence.field)}${detail}`,
@@ -99,29 +97,21 @@ function citationView(evidence, index, { spanNames, versions }, findingId) {
   }
 }
 function sourceView(evidence, snapshotId) {
-  if (typeof evidence.cited_value === 'string') {
-    const shown = evidence.quote ?? evidence.cited_value
-    return { snapshotId, state: 'captured', value: evidence.cited_value, citedValue: shown, displayValue: shown }
-  }
-  if (!Object.hasOwn(evidence, 'cited_value')) {  // agent path
-    if (typeof evidence.quote === 'string') return { snapshotId, state: 'captured', value: evidence.quote, citedValue: evidence.quote, displayValue: evidence.quote, reason: QUOTE_ONLY }
-    return { state: 'unavailable', snapshotId, reason: NO_QUOTE }
-  }
-  return { state: 'unavailable', snapshotId, reason: 'The cited value is not in the analyzed snapshot.' }
+  if (typeof evidence.quote === 'string') return { snapshotId, state: 'captured', value: evidence.quote, citedValue: evidence.quote, displayValue: evidence.quote, reason: QUOTE_ONLY }
+  return { state: 'unavailable', snapshotId, reason: NO_QUOTE }
 }
 
 function attemptView(attempt, trace) {
   const { spanNames } = trace
-  const agent = attempt.mode === 'bounded_read_only'
-  // What the evidence was checked against: the snapshot of a single call, or this attempt's own reads.
-  const snapshotId = attempt.snapshot_hash ? attempt.snapshot_hash.slice(0, 12) : agent ? attempt.attempt_id.slice(0, 8) : 'not built'
+  // What the evidence was checked against: this attempt's own reads.
+  const snapshotId = attempt.attempt_id.slice(0, 8)
   const provider = providerView(attempt.provider)
   const codes = [...new Set(attempt.rejected.map(entry => entry.code))]
-  const fallback = agent ? LEDGER_LIMITATION : SNAPSHOT_LIMITATION
+  const fallback = LEDGER_LIMITATION
   const limits = limitationList(attempt)
   const view = {
     id: attempt.attempt_id, label: `Latest attempt · ${provider.label}`, state: STATES[attempt.status] || 'Unknown', provider, snapshotId,
-    outcome: attempt.outcome, effort: effortView(attempt), hasSteps: agent, latencyMs: attempt.latency_ms ?? null, finishedAt: attempt.finished_at, createdMs: millis(attempt.created_at),
+    outcome: attempt.outcome, effort: effortView(attempt), hasSteps: true, latencyMs: attempt.latency_ms ?? null, finishedAt: attempt.finished_at, createdMs: millis(attempt.created_at),
     rejected: attempt.rejected.map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })), adjusted: (attempt.adjustments || []).map(entry => ({ claim: entry.candidate_index + 1, code: entry.code })),
     groundingNote: fallback, limitationList: limits,
     referenceState: attempt.status === 'completed' ? `Grounded: ${attempt.findings.length} kept, ${attempt.rejected.length} rejected${codes.length ? ` (${codes.join(', ')})` : ''}` : 'Not grounded',

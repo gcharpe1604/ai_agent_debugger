@@ -57,7 +57,6 @@ from agent_debugger_api.config import get_investigator_settings
 from agent_debugger_api.contracts import TraceRead, TraceStore
 from agent_debugger_api.contracts.span_record import TraceId
 from agent_debugger_api.db.models import User
-from agent_debugger_api.investigator import grounding
 from agent_debugger_api.investigator.attempt_store_pg import PostgresAttemptStore
 from agent_debugger_api.investigator.attempts import AnalysisAttempt, AttemptStore
 from agent_debugger_api.investigator.engine_agent import AgentInvestigator
@@ -66,7 +65,6 @@ from agent_debugger_api.investigator.factory import (
     loop_provider_from_env,
 )
 from agent_debugger_api.investigator.loop import StepRecord
-from agent_debugger_api.investigator.snapshot import Snapshot
 
 router = APIRouter(tags=["investigations"])
 logger = logging.getLogger(__name__)
@@ -146,24 +144,13 @@ def provider_view(name: str, model_id: str, region: str | None) -> dict[str, Any
     return {"kind": PROVIDER_KINDS.get(name, name), "name": name, "model_id": model_id, "region": region}
 
 
-def _evidence(attempt: AnalysisAttempt, snapshot: Snapshot | None, ref) -> dict[str, Any]:
-    item = ref.model_dump()
-    if attempt.mode == "direct":
-        # The single-call path: the cited value as it was in the analyzed snapshot.
-        cited = None
-        if snapshot is not None:
-            span = grounding.version_for(snapshot, ref)
-            cited = grounding.cited_value(span, ref) if span is not None else None
-        item["cited_value"] = cited
-    else:
-        # The agent loop: the quote is all the trace text an attempt returns.
-        item["span_name"] = attempt.span_names.get(ref.span_id)
-    return item
+def _evidence(attempt: AnalysisAttempt, ref) -> dict[str, Any]:
+    # The quote is all the trace text an attempt returns.
+    return {**ref.model_dump(), "span_name": attempt.span_names.get(ref.span_id)}
 
 
 def attempt_view(attempt: AnalysisAttempt) -> dict[str, Any]:
-    snapshot = Snapshot.model_validate_json(attempt.snapshot_json) if attempt.snapshot_json else None
-    view = {
+    return {
         "attempt_id": str(attempt.attempt_id),
         "project": PROJECT,
         "trace_id": attempt.trace_id,
@@ -184,7 +171,7 @@ def attempt_view(attempt: AnalysisAttempt) -> dict[str, Any]:
             {
                 **finding.model_dump(exclude={"evidence"}),
                 "suspicious_span_name": attempt.span_names.get(finding.suspicious_span_id),
-                "evidence": [_evidence(attempt, snapshot, ref) for ref in finding.evidence],
+                "evidence": [_evidence(attempt, ref) for ref in finding.evidence],
             }
             for finding in attempt.findings
         ],
@@ -205,10 +192,6 @@ def attempt_view(attempt: AnalysisAttempt) -> dict[str, Any]:
         "started_at": _ns(attempt.started_at),
         "finished_at": _ns(attempt.finished_at),
     }
-    if attempt.mode == "direct":
-        view["snapshot_hash"] = attempt.snapshot_hash
-        view["provider_calls"] = attempt.provider_calls
-    return view
 
 
 def step_view(number: int, step: StepRecord) -> dict[str, Any]:

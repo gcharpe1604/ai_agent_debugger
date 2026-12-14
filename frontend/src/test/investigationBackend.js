@@ -31,41 +31,26 @@ export const scripted = { kind: 'scripted', name: 'stub-scripted', model_id: 'sc
 export const bedrock = { kind: 'bedrock', name: 'bedrock', model_id: 'us.example.model-v1:0', region: 'us-east-1' }
 export const ID = '7f000000-0000-4000-8000-000000000001'
 export const CITED = '{"tool":"reserve_inventory","arguments":{"quantity":0}}'
-// An attempt of the removed single-call path (mode 'direct'): the analyzed value comes with each citation.
+// An attempt as the tool loop returns it: span names from the server, the quote only, counters.
 export function attempt(overrides = {}) {
   return {
-    attempt_id: ID, project: 'default', trace_id: traceId, mode: 'direct', status: 'completed', outcome: 'findings',
-    failure_code: null, failure_detail: '', provider: scripted, prompt_version: 'investigator-v2', snapshot_hash: 'ab'.repeat(32),
-    candidate_count: 2,
+    attempt_id: ID, project: 'default', trace_id: traceId, mode: 'bounded_read_only', status: 'completed', outcome: 'findings',
+    failure_code: null, failure_detail: '', provider: { ...scripted, name: 'stub-scripted-loop' }, prompt_version: 'agent-v7', model_id: 'scripted-1',
+    candidate_count: 2, turns: 3, tool_calls: 2, forced_submit: false, forced_reason: null,
     findings: [{
       candidate_index: 0, category: 'tool_failure', claim_type: 'observed_failure', suspicious_span_id: TOOL, priority: 'HIGH',
-      explanation: 'reserve_inventory failed; it was called with quantity 0.', relations: [], limitations: [],
-      evidence: [
-        { span_id: TOOL, content_hash: null, field: 'status_code', key: null, event_index: null, quote: null, cited_value: 'ERROR' },
-        { span_id: TOOL, content_hash: null, field: 'input_payload', key: null, event_index: null, quote: '"quantity":0', cited_value: CITED },
-      ],
-    }],
-    rejected: [{ candidate_index: 1, code: 'unknown_span' }], adjustments: [], limitations: [], has_failure_findings: true,
-    provider_calls: 1, input_tokens: null, output_tokens: null, latency_ms: 0, created_at: '1', started_at: '2', finished_at: '3',
-    ...overrides,
-  }
-}
-// The same finding as the tool loop returns it: span names from the server, the quote only, counters.
-export function agentAttempt(overrides = {}) {
-  const base = attempt()
-  return {
-    ...base, mode: 'bounded_read_only', provider: { ...scripted, name: 'stub-scripted-loop' }, prompt_version: 'agent-v6', model_id: 'scripted-1',
-    turns: 3, tool_calls: 2, forced_submit: false, forced_reason: null, snapshot_hash: undefined, provider_calls: undefined,
-    findings: [{
-      ...base.findings[0], suspicious_span_name: 'LocalTools.invoke',
+      explanation: 'reserve_inventory failed; it was called with quantity 0.', relations: [], limitations: [], suspicious_span_name: 'LocalTools.invoke',
       evidence: [
         { span_id: TOOL, content_hash: null, field: 'status_code', key: null, event_index: null, quote: null, span_name: 'LocalTools.invoke' },
         { span_id: TOOL, content_hash: null, field: 'input_payload', key: null, event_index: null, quote: '"quantity":0', span_name: 'LocalTools.invoke' },
       ],
     }],
+    rejected: [{ candidate_index: 1, code: 'unknown_span' }], adjustments: [], limitations: [], has_failure_findings: true,
+    input_tokens: null, output_tokens: null, latency_ms: 0, created_at: '1', started_at: '2', finished_at: '3',
     ...overrides,
   }
 }
+export const agentAttempt = attempt
 export const abstained = overrides => agentAttempt({ outcome: 'insufficient_evidence', findings: [], rejected: [], candidate_count: 0, limitations: ["No model was called: INVESTIGATOR_PROVIDER is 'scripted'."], has_failure_findings: false, ...overrides })
 export const failedAttempt = (code, detail = '') => agentAttempt({ status: 'failed', outcome: null, failure_code: code, failure_detail: detail, findings: [], rejected: [] })
 export const STEPS = [
