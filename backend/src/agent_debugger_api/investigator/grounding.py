@@ -1,6 +1,6 @@
 """Deterministic grounding (`docs/proposals/investigator.md` §6, `investigator-agent.md` §9).
 
-The result types the engines store, `reject_code` (R1 to R11 as small functions
+The result types the engines store, `reject_code` (R1 to R11 and R9b as small functions
 in the ordered `_RULES`), `adjust` (A1 to A3) and `ground` (A4, A5 and the
 attempt outcome).
 
@@ -90,7 +90,7 @@ from typing import Literal, Protocol, get_args, runtime_checkable
 from pydantic import BaseModel, ConfigDict
 
 from ..contracts import SpanRecord, StatusCode
-from .facts import RetryGroup
+from .facts import RetryGroup, reported_error_keys
 from .ledger import Ledger
 from .schema import (
     PAYLOAD_FIELDS,
@@ -116,6 +116,7 @@ RejectionCode = Literal[
     "unknown_relationship",  # R7, no longer emitted (see "relation_dropped"); attempts stored before 2026-12-11 have it
     "unsupported_suspect",  # R8
     "no_failure_evidence",  # R9
+    "no_reported_error",  # R9b (reported_error, investigator-agent.md §9.1)
     "insufficient_evidence",  # R10
     "unsupported_suspicion",  # R11
 ]
@@ -149,7 +150,12 @@ _OMISSION_MARKER = re.compile(r"…\[\d+ chars omitted\]…")
 PAYLOAD_LIMITATION = "payloads were not captured; semantic checks were not possible"
 
 # A5 (`investigator-agent.md` §9): the highest priority a claim type can carry.
-PRIORITY_CAPS: dict[str, Priority] = {"suspected_origin": "MEDIUM", "completeness": "LOW", "recovered_failure": "LOW"}
+PRIORITY_CAPS: dict[str, Priority] = {
+    "suspected_origin": "MEDIUM",
+    "reported_error": "MEDIUM",
+    "completeness": "LOW",
+    "recovered_failure": "LOW",
+}
 _PRIORITY_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
 
 
@@ -158,7 +164,7 @@ class _Model(BaseModel):
 
 
 class GroundedFinding(_Model):
-    """A candidate that passed R1 to R11, after A1 to A3 and A5."""
+    """A candidate that passed R1 to R11 (and R9b), after A1 to A3 and A5."""
 
     candidate_index: int  # position in InvestigatorOutput.findings
     category: Category
@@ -317,6 +323,11 @@ class Evidence(Protocol):
         """R11: some version of the span is ERROR or has an "exception" event."""
         ...
 
+    def reports_error(self, ref: EvidenceRef) -> bool:
+        """R9b: the version `ref` cites is not ERROR and its output payload has an error-shaped
+        top-level key (`facts.reported_error_keys`)."""
+        ...
+
     def is_error(self, span_id: str) -> bool:
         """A1: some version of the span is ERROR."""
         ...
@@ -399,6 +410,14 @@ class SnapshotEvidence:
         return any(
             v.status_code is StatusCode.ERROR or _has_exception_event(v) for v in self.snapshot.versions(span_id)
         )
+
+    def reports_error(self, ref: EvidenceRef) -> bool:
+        """Read from the rendered output excerpt: a head+tail excerpt is not valid JSON, so a long output never counts."""
+        version = self._version(ref)
+        if version is None or version.status_code is StatusCode.ERROR:
+            return False
+        output = version.output
+        return output.state in READABLE_STATES and bool(reported_error_keys(output.excerpt))
 
     def is_error(self, span_id: str) -> bool:
         return any(v.status_code is StatusCode.ERROR for v in self.snapshot.versions(span_id))
@@ -567,6 +586,16 @@ class LedgerEvidence:
     def is_error(self, span_id: str) -> bool:
         return span_id in self._index and self._index.is_error(span_id)
 
+    def reports_error(self, ref: EvidenceRef) -> bool:
+        """Read from the stored output payload (the whole of it, not the slices a tool returned)."""
+        version = self._version(ref)
+        if version is None:
+            return False
+        record = version.record
+        if record.status_code is StatusCode.ERROR or record.output_state not in READABLE_STATES:
+            return False
+        return bool(reported_error_keys(record.output_payload))
+
     def retry_group_of(self, span_id: str) -> RetryGroup | None:
         return self._index.retry_group_of(span_id) if span_id in self._index else None
 
@@ -637,6 +666,18 @@ def _r9_failure_evidence(evidence: Evidence, candidate: CandidateFinding) -> boo
     return any(evidence.shows_failure(ref) for ref in candidate.evidence)
 
 
+def _r9b_reported_error(evidence: Evidence, candidate: CandidateFinding) -> bool:
+    """reported_error: the span (suspect, else first evidence span) is not ERROR, an evidence ref quotes
+    its output_payload, and that output has an error-shaped key (`investigator-agent.md` §9.1)."""
+    if candidate.claim_type != "reported_error":
+        return True
+    span_id = candidate.suspicious_span_id or (candidate.evidence[0].span_id if candidate.evidence else None)
+    return any(
+        ref.span_id == span_id and ref.field == "output_payload" and ref.quote and evidence.reports_error(ref)
+        for ref in candidate.evidence
+    )
+
+
 def _r10_two_payload_quotes(evidence: Evidence, candidate: CandidateFinding) -> bool:
     if candidate.claim_type != "inconsistency":
         return True
@@ -673,6 +714,7 @@ _RULES: tuple[tuple[RejectionCode, Callable[[Evidence, CandidateFinding], bool]]
     ("quote_mismatch", _r6_quote_found),
     ("unsupported_suspect", _r8_suspect_has_evidence),
     ("no_failure_evidence", _r9_failure_evidence),
+    ("no_reported_error", _r9b_reported_error),
     ("insufficient_evidence", _r10_two_payload_quotes),
     ("unsupported_suspicion", _r11_connected_to_failure),
 )
@@ -717,6 +759,11 @@ def reject_code(source: Evidence | Snapshot, candidate: CandidateFinding) -> Rej
     R9  no_failure_evidence   observed_failure: at least one evidence ref points
                               at status_code of an ERROR span, or at an event
                               named "exception".
+    R9b no_reported_error     reported_error: the span (suspect, else the first
+                              evidence span) is not ERROR in the version cited,
+                              an evidence ref quotes its output_payload, and that
+                              output has an error-shaped top-level key
+                              (`facts.reported_error_keys`).
     R10 insufficient_evidence inconsistency: at least two evidence refs on two
                               different spans, each with a quote from a payload
                               field. On a metadata-only snapshot this can never

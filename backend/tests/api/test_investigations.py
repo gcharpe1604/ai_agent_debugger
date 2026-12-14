@@ -158,7 +158,7 @@ class PostAndPollTests(RouteCase):
         self.assertEqual((body["status"], body["outcome"], body["has_failure_findings"]), ("completed", "findings", True))
         self.assertEqual((body["project"], body["trace_id"], body["mode"]), ("default", TRACE_1, "bounded_read_only"))
         self.assertEqual(body["provider"], {"kind": "scripted", "name": "stub-scripted-loop", "model_id": "scripted-1", "region": None})
-        self.assertEqual((body["model_id"], body["prompt_version"]), ("scripted-1", "agent-v6"))
+        self.assertEqual((body["model_id"], body["prompt_version"]), ("scripted-1", "agent-v7"))
         self.assertEqual((body["turns"], body["tool_calls"], body["forced_submit"], body["forced_reason"]), (3, 2, False, None))
         self.assertEqual((body["failure_code"], body["candidate_count"], body["rejected"]), (None, 1, []))
         (kept,) = body["findings"]

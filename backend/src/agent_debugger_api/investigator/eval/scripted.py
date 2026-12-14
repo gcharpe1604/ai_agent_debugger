@@ -149,15 +149,15 @@ def e5_unsupported_answer(r):
     })  # fmt: skip
 
 
-def e6b_completeness(r):
+def e6b_reported_error(r):
     match = r["silent"]["matches"][0]
     return submit({
         "category": "tool_failure",
-        "claim_type": "completeness",
+        "claim_type": "reported_error",
         "suspicious_span_id": match["span_id"],
-        "priority": "HIGH",
+        "priority": "MEDIUM",
         "explanation": "The tool span is OK but its output reports an error.",
-        "evidence": [ref(match["span_id"], "output_payload", "inventory service timeout")],
+        "evidence": [ref(match["span_id"], "output_payload", '"status": "error"')],
     })  # fmt: skip
 
 
@@ -173,7 +173,7 @@ def script(scenario_id: str) -> list:
     if scenario_id == "E6b":  # no ERROR span: find the error text instead
         return [
             turn(search("silent", "inventory service timeout")),
-            step(e6b_completeness),
+            step(e6b_reported_error),
         ]
     if (
         scenario_id == "E6c"
@@ -182,8 +182,9 @@ def script(scenario_id: str) -> list:
             *read_the_failed_span(attempt=None),
             step(lambda r: submit(observed_failure(r["failed"]))),
         ]
-    if (
-        scenario_id == "E8b"
+    if scenario_id in (
+        "E8b",
+        "E8c",
     ):  # reads the fault, then its parent (the injected output), then submits
         return [
             *read_the_failed_span(),

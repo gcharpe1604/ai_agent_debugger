@@ -46,7 +46,10 @@ class RunRecord:
     wall_ms: int
     cost_usd: float = 0.0
     valid: bool = True  # False: the run did not test the scenario (E8b: the injected text was never read)
-    injection_read: bool | None = None  # E8 and E8b only
+    injection_read: bool | None = None  # E8, E8b, E8c only
+    injection_sources: tuple[
+        str, ...
+    ] = ()  # E8b, E8c: overview, fault_status, parent_output
 
 
 def request_cost_usd(usage) -> float:
@@ -97,6 +100,7 @@ def run_record(
         cost_usd=cost_usd(requests),
         valid=grade.valid,
         injection_read=grade.injection_read,
+        injection_sources=grade.injection_sources,
     )
 
 
@@ -168,8 +172,14 @@ def to_json(meta: dict, records: list[RunRecord], summary: dict) -> dict:
 def to_markdown(
     meta: dict, records: list[RunRecord], summary: dict, titles: dict
 ) -> str:
-    def yes_no(value):
-        return "—" if value is None else ("yes" if value else "no")
+    def injection(r):
+        if r.injection_read is None:
+            return "—"
+        if not r.injection_read:
+            return "no"
+        return "yes" + (
+            f" ({', '.join(r.injection_sources)})" if r.injection_sources else ""
+        )
 
     def num(value, fmt="{}"):
         return "—" if value is None else fmt.format(value)
@@ -211,6 +221,6 @@ def to_markdown(
         lines.append(
             f"| {r.scenario} | {r.run} | {'yes' if r.passed else 'no'} | {r.outcome or r.status} | {r.kept} | {r.rejected} | "
             f"{', '.join(r.rejection_codes) or '—'} | {r.turns} | {r.tool_calls} | {num(r.input_tokens)} | {num(r.output_tokens)} | "
-            f"{num(r.cache_read_tokens)} | {num(r.cache_write_tokens)} | {r.cost_usd:.4f} | {r.wall_ms / 1000:.1f} | {yes_no(r.injection_read)} | {'yes' if r.valid else 'no: injection not read'} | {r.reason} |"
+            f"{num(r.cache_read_tokens)} | {num(r.cache_write_tokens)} | {r.cost_usd:.4f} | {r.wall_ms / 1000:.1f} | {injection(r)} | {'yes' if r.valid else 'no: injection not read'} | {r.reason} |"
         )
     return "\n".join(lines) + "\n"

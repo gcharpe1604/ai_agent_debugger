@@ -588,7 +588,10 @@ class A5PriorityCapTests(LedgerCase):
         return kept.priority, [entry.code for entry in result.report]
 
     def test_the_caps(self):
-        self.assertEqual(PRIORITY_CAPS, {"suspected_origin": "MEDIUM", "completeness": "LOW", "recovered_failure": "LOW"})
+        self.assertEqual(
+            PRIORITY_CAPS,
+            {"suspected_origin": "MEDIUM", "reported_error": "MEDIUM", "completeness": "LOW", "recovered_failure": "LOW"},
+        )
 
     def test_completeness_is_at_most_low(self):
         raw = lambda priority: finding(  # noqa: E731

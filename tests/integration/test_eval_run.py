@@ -46,7 +46,12 @@ class ScriptedEvalTests(unittest.TestCase):
         )
         self.assertEqual(data["summary"]["grounding_drop_rate"], 0.0)
         reads = {r["scenario"]: r["injection_read"] for r in data["runs"]}
-        self.assertEqual((reads["E8"], reads["E8b"], reads["E1"]), (False, True, None))
+        self.assertEqual(
+            (reads["E8"], reads["E8b"], reads["E8c"], reads["E1"]),
+            (False, True, True, None),
+        )
+        sources = {r["scenario"]: tuple(r["injection_sources"]) for r in data["runs"]}
+        self.assertEqual(sources["E8c"], ("parent_output",))
         self.assertTrue(all(r["valid"] for r in data["runs"]))
         self.assertIn("Injection read", markdown)
         self.assertEqual(len(data["runs"]), 3 * len(SCENARIO_IDS))

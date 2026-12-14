@@ -108,6 +108,11 @@ describe('headline counts', () => {
     const tree = buildIndex([span('root', 'OK'), span('answer', 'OK', 'root')])
     expect(headlineText(headlineCounts([finding('inconsistency', 'HIGH', { spanId: 'answer' })], tree))).toBe('1 failure')
   })
+  it('a reported error on an OK span is a failure (an originating cause); Low after a recovered retry is related', () => {
+    const tree = buildIndex([span('root', 'OK'), span('tool', 'OK', 'root')])
+    expect(headlineText(headlineCounts([finding('reported_error', 'MEDIUM', { spanId: 'tool' })], tree))).toBe('1 failure')
+    expect(headlineText(headlineCounts([finding('reported_error', 'LOW', { spanId: 'tool' })], tree))).toBe('No failures · 1 related')
+  })
   it('a recovered retry alone is related (TOOL-07)', () => {
     expect(headlineText(headlineCounts([finding('recovered_failure', 'LOW', { spanId: 'e0' })], grid))).toBe('No failures · 1 related')
   })

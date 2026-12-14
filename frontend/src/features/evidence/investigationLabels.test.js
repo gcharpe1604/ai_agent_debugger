@@ -28,7 +28,7 @@ describe('plain words for every backend code', () => {
     expect(sorted(Object.keys(FIELD_LABELS))).toEqual(sorted(literal('schema.py', 'EvidenceField')))
     expect(PRIORITIES).toEqual(literal('schema.py', 'Priority'))
     expect(sorted(Object.keys(FORCED_LABELS))).toEqual(sorted(literal('loop.py', 'ForcedReason')))
-    expect(Object.values(CLAIM_LABELS)).toEqual(['Observed failure', 'Recovered retry', 'Inconsistency', 'Possible origin', 'Coverage note'])
+    expect(Object.values(CLAIM_LABELS)).toEqual(['Observed failure', 'Recovered retry', 'Inconsistency', 'Possible origin', 'Coverage note', 'Reported an error'])
   })
   it('has a sentence for every tool', () => {
     const tools = [...source('tools.py').matchAll(/ToolDef\(\s*name="([a-z_]+)"/g)].map(match => match[1])

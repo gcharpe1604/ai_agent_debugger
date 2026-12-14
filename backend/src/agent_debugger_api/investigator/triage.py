@@ -14,7 +14,9 @@ Flag ranking, one row per span or per retry group, best kind first:
 1. originating errors (ERROR spans with no ERROR span below them);
 2. exhausted retry groups (the last attempt failed);
 3. other ERROR spans and spans that recorded an `exception` event;
-4. silent-failure signals on spans that did not fail;
+4. silent-failure signals on spans that did not fail, among them an OK span
+   whose output has an error-shaped key (`facts.reported_error_keys`;
+   `investigator-agent.md` §9.1);
 5. recovered retry groups, labelled "recovered". A recovered retry is not a
    failure, so its failed attempts (and ERROR spans below them) are never
    ranked as errors.
@@ -31,7 +33,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..contracts import PayloadState, StatusCode
-from .facts import RESULT_STATUS, RetryGroup
+from .facts import RESULT_STATUS, RetryGroup, reported_error_keys
 from .snapshot import HASH_PREFIX, READABLE_STATES
 from .trace_index import TraceIndex
 
@@ -326,6 +328,11 @@ def _flags(index: TraceIndex, limits: OverviewLimits) -> list[_Flag]:
             signals[span_id].append(f"result status {_one_line(result, 64)!r} is not a success status")
         if span_id in outliers:
             signals[span_id].append(outliers[span_id])
+        record = index.span(span_id)
+        if not index.is_error(span_id) and record.output_state in READABLE_STATES:
+            keys = reported_error_keys(record.output_payload)
+            if keys:
+                signals[span_id].append(f"output reports {', '.join(keys)}")
 
     # The first model or agent step that starts after a flagged retrieval under the same parent.
     flagged_retrievals = {
