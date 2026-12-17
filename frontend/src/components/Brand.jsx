@@ -3,8 +3,8 @@ import '../styles/chrome.css'
 
 // The "▸ agent-debugger" mono wordmark (landing, auth pages, app sidebar; the docs
 // site renders the same markup in docs-site/src/components/SiteTitle.astro).
-export function Wordmark({ href = '#/', label }) {
-  return <a className="adbg-wordmark" href={href} aria-label={label}>
+export function Wordmark({ href = '#/', label, onClick }) {
+  return <a className="adbg-wordmark" href={href} aria-label={label} onClick={onClick}>
     <span className="adbg-mark" aria-hidden="true">▸</span><span className="adbg-wordmark-text">agent-debugger</span>
   </a>
 }
