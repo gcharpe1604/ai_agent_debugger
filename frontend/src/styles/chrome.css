@@ -1,6 +1,6 @@
 /* Shared site chrome (docs/frontend/landing-spec.md): the wordmark, the theme
-   pill, the 56 px header bar and the site footer. Used by the landing page, the
-   auth pages, the app sidebar and the docs site
+   pill, the 56 px header bar and the docs site's footer. Used by the landing page,
+   the auth pages, the app sidebar and the docs site
    (docs-site/src/styles/theme.css imports this file). tokens.css variables only. */
 :root {
   --adbg-container: 1280px;

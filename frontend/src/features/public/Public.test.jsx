@@ -1,11 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../../app/App.jsx'
 import FixtureApp from '../../test/FixtureApp.jsx'
 import { createApiAdapters } from '../../data/apiRepository.js'
 import { expireSession, parseRoute } from '../../app/routes.jsx'
 import { DOCS_PAGES } from './docsPages.js'
-import { SDK_INSTALL, envSnippet, traceSessionSnippet } from './site.js'
+import PublicSite from './PublicSite.jsx'
+import { Reveal } from './parts.jsx'
+import { PYPI_URL, REPO_URL, SDK_INSTALL, SETUP_INSTALL, agentSnippet, envSnippet } from './site.js'
+import { BEATS } from './scrub.js'
+import { DURATION, TILES } from './tiles.js'
 
 const ADA = { id: '6f1c0d52-0000-4000-8000-000000000001', name: 'Ada Lovelace', email: 'ada@example.com', key_prefix: 'adbg_sk_AAAA' }
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
@@ -28,7 +32,15 @@ async function settled(fetcher) {
 }
 const requested = fetcher => fetcher.mock.calls.map(([url, init]) => `${init?.method || 'GET'} ${url}`)
 
+const THEME = 'agent-debugger.frontend.v1.theme', REPLY = 'c64e1fb01562dda0', REFUND = 'ef11c46471ecbd04'
+const APPROVED = 'Your refund for order #1077 has been approved.'
+const region = name => screen.findByRole('region', { name })
+const HERO = /^Every step/
+// The site header. The workbenches have <header>s too, which the role query does not tell apart.
+const findHeader = async () => { await screen.findByRole('heading', { level: 1 }); return within(document.querySelector('.lp-nav')) }
+
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}) })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('public routes', () => {
   it('parses the landing page and keeps the old default; #/docs is no longer a route', () => {
@@ -41,167 +53,302 @@ describe('public routes', () => {
 
   it('renders the landing page signed out, without redirecting to sign in', async () => {
     const fetcher = start('/')
-    expect(await screen.findByRole('heading', { level: 1, name: 'Debug AI agents from the trace, not the logs.' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 1, name: HERO })).toBeTruthy()
     await settled(fetcher)
     // Signed out after the check, yet still on #/, not #/account/login.
-    const header = within(screen.getByRole('banner'))
+    const header = (await findHeader())
     expect(header.getByRole('link', { name: 'Sign in' })).toBeTruthy()
-    expect(header.getByRole('link', { name: 'Sign up' })).toBeTruthy()
+    expect(header.getByRole('link', { name: 'Get started' })).toBeTruthy()
     expect(header.queryByRole('link', { name: 'Open dashboard' })).toBeNull()
     expect(window.location.hash).toBe('#/')
+    // The workbenches read the recording, not the network.
+    await within(await region(HERO)).findByRole('tree')
     expect(requested(fetcher)).toEqual(['GET /api/v1/auth/me'])
   })
 
   it('shows Open dashboard in the header, hero and final call to action when signed in', async () => {
     start('/', { signedIn: true })
-    const header = within(await screen.findByRole('banner'))
-    const link = await header.findByRole('link', { name: 'Open dashboard' })
-    expect(link.getAttribute('href')).toBe('#/projects/default')
+    const header = await findHeader()
+    expect((await header.findByRole('link', { name: 'Open dashboard' })).getAttribute('href')).toBe('#/projects/default')
     expect(header.queryByRole('link', { name: 'Sign in' })).toBeNull()
-    expect(header.queryByRole('link', { name: 'Sign up' })).toBeNull()
     const main = within(screen.getByRole('main'))
     expect(main.getAllByRole('link', { name: 'Open dashboard' })).toHaveLength(2)
-    expect(main.queryByRole('link', { name: 'Sign up' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Get started' })).toBeNull()
   })
 
-  it('links every docs link to a page of the docs site', async () => {
+  it('has one h1 and the sections in order', async () => {
     start('/')
     await screen.findByRole('heading', { level: 1 })
-    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs/')
-    const internal = screen.getAllByRole('link').map(link => link.getAttribute('href')).filter(href => !href.startsWith('#') && !href.startsWith('https://github.com/'))
-    expect(internal.length).toBeGreaterThan(5)
-    for (const href of internal) {
-      expect(href.startsWith('/docs/')).toBe(true)
-      expect(DOCS_PAGES).toContain(href.slice('/docs/'.length))
-    }
-    const footer = within(screen.getByRole('navigation', { name: 'Footer' }))
-    const targets = Object.fromEntries(footer.getAllByRole('link').map(link => [link.textContent.replace(' (opens in a new tab)', ''), link.getAttribute('href')]))
-    expect(targets).toEqual({
-      'Sign up': '#/account/register?returnTo=%2Fprojects', 'Sign in': '#/account/login?returnTo=%2Fprojects', Dashboard: '/docs/product/dashboard/',
-      Quickstart: '/docs/get-started/quickstart/', TraceSession: '/docs/sdk/trace-session/', 'Errors and retries': '/docs/concepts/errors-and-retries/', 'Ingest API': '/docs/api/ingest/',
-      GitHub: 'https://github.com/gcharpe1604/ai_agent_debugger', 'Self-hosting': '/docs/self-hosting/docker-compose/', Limits: '/docs/limits/',
-    })
-    expect(document.body.textContent).not.toMatch(/\bOJT\b/)
-    // Footer column titles are labels, not headings.
-    expect(within(screen.getByRole('contentinfo')).queryAllByRole('heading')).toHaveLength(0)
-    expect([...document.querySelectorAll('.adbg-footer-columns .adbg-label')].map(label => [label.tagName, label.textContent])).toEqual([['P', 'Product'], ['P', 'Docs'], ['P', 'Resources']])
-  })
-
-  it('shows the screenshots of the resolved theme, with alt text and file sizes', async () => {
-    localStorage.setItem('agent-debugger.frontend.v1.theme', 'dark')
-    start('/')
-    const hero = await screen.findByRole('img', { name: /^Trace view of a failed live tool-task-agent run/ })
-    expect(hero.getAttribute('src')).toBe('/landing/hero-dark.webp')
-    const sources = screen.getAllByRole('img').map(image => image.getAttribute('src'))
-    expect(sources).toEqual(['hero', 'failed', 'tree', 'inspector', 'dashboard'].map(name => `/landing/${name}-dark.webp`))
-    // Only the resolved theme's files are referenced, so the other set never downloads.
-    expect(document.documentElement.innerHTML).not.toContain('-light.webp')
-    expect(document.querySelectorAll('picture, source, link[rel="preload"][as="image"]')).toHaveLength(0)
-    await act(async () => { within(screen.getByRole('banner')).getByRole('button', { name: 'Switch to light theme' }).click() })
-    expect(hero.getAttribute('src')).toBe('/landing/hero-light.webp')
-    expect(document.documentElement.innerHTML).not.toContain('-dark.webp')
-    expect(screen.getAllByRole('img').map(image => [image.getAttribute('width'), image.getAttribute('height')])).toEqual([
-      ['2400', '1034'], ['1568', '1002'], ['1390', '654'], ['1008', '1084'], ['1520', '1494'],
-    ])
-    for (const image of screen.getAllByRole('img')) expect(image.getAttribute('alt').length).toBeGreaterThan(60)
-    // One h1; the section labels are paragraphs, the section titles h2.
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(within(screen.getByRole('main')).getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual([
-      'Instrument in minutes', 'Find failed runs across agents', 'See the whole run', 'Read the failing step', 'Watch error rate and latency', 'The span path', 'Trace your first run.',
-    ])
-    expect([...document.querySelectorAll('.lp-row-label')].map(label => [label.tagName, label.textContent])).toEqual([
-      ['P', 'Quickstart'], ['P', 'Runs'], ['P', 'Trace'], ['P', 'Inspector'], ['P', 'Dashboard'], ['P', 'Architecture'],
-    ])
-    expect(within(screen.getByRole('region', { name: 'Trace your first run.' })).queryByRole('img')).toBeNull()
-  })
-
-  it('labels the failed run, the span types and the recovered retry in text, not colour alone', async () => {
-    start('/')
-    const caption = (await screen.findByRole('img', { name: /^Trace view/ })).closest('figure').querySelector('figcaption')
-    expect(caption.textContent).toContain('● failed')
-    expect(caption.textContent).toContain('tool-task-agent')
-    const trace = within(screen.getByRole('region', { name: 'See the whole run' }))
-    expect(within(trace.getByRole('list', { name: 'Span types' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['agent', 'model', 'tool', 'retrieval'])
-    expect(trace.getByText(/is a recovered retry, not a failed run\./)).toBeTruthy()
-  })
-
-  it('draws the write and read paths into one ClickHouse, with PostgreSQL beside the API', async () => {
-    start('/')
-    const section = within(await screen.findByRole('region', { name: 'The span path' }))
-    const items = name => within(section.getByRole('list', { name })).getAllByRole('listitem').map(item => item.textContent)
-    expect(items('Write path')).toEqual([
-      'Agent + SDKTraceSession', 'HTTPS · Bearer API key', 'Ingest API/api/v1/traces', 'publish', 'Kafkaagentdbg.traces.v1',
-      'consume', 'Trace writerKafka consumer', 'insert', 'ClickHousetelemetry_spans',
-    ])
-    // The Web UI reads through the API, never ClickHouse directly.
-    expect(items('Read path')).toEqual(['Web UIReact', 'session cookie', 'Read API/api/v1/projects/…', 'SQL', 'ClickHousethe same node as above'])
-    expect(items('Accounts')).toEqual([
-      'Ingest API + Read APIthe same app as above', 'user lookup: key hash, session user_id', 'PostgreSQLAccounts and API key hashes. Spans never go here.',
-    ])
-    const notes = [...screen.getByRole('region', { name: 'The span path' }).querySelectorAll('.lp-arch-notes > div')].map(note => [note.querySelector('dt').textContent, note.querySelector('dd').textContent])
-    expect(notes).toEqual([
-      ['Kafka', 'The agent never waits on ClickHouse; a writer restart loses nothing.'],
-      ['ClickHouse', 'Column store for time-range scans of spans.'],
-      ['PostgreSQL', 'Accounts need updates and unique emails; spans are append-only, so they live in ClickHouse.'],
+    const titles = [...document.querySelectorAll('main > section')].map(section => section.getAttribute('aria-label') || document.getElementById(section.getAttribute('aria-labelledby')).textContent)
+    expect(titles).toEqual([
+      'Every step.On the record.', 'Two refunds. Same answer. One never happened.', 'Scrub through the recorded refund run', 'From run to root cause.',
+      'No errors. Wrong answer.One error. No failure.', 'Measured on 12 scenarios.', 'Up and running in four steps.', 'Built so your agent never waits.', 'Find the step that broke.',
     ])
   })
 
-  it('puts Docs, GitHub and Sign in in the header menu; the theme switch stays in the header', async () => {
+  it('links to docs pages that exist, GitHub, PyPI and the account pages only', async () => {
     start('/')
-    const header = within(await screen.findByRole('banner'))
-    expect(header.getByRole('link', { name: 'Sign up' })).toBeTruthy()
-    expect(header.getByRole('button', { name: 'Switch to dark theme' })).toBeTruthy()
+    await screen.findByRole('heading', { level: 1 })
+    expect((await findHeader()).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs/')
+    const links = [...document.querySelectorAll('a')].map(link => link.getAttribute('href')), docs = links.filter(href => href.startsWith('/docs/'))
+    expect(docs.length).toBeGreaterThan(2)
+    for (const href of docs) expect(DOCS_PAGES).toContain(href.slice('/docs/'.length))
+    expect([...new Set(links.filter(href => !href.startsWith('/docs/')))].sort()).toEqual([
+      '#/', '#/account/login?returnTo=%2Fprojects', '#/account/register?returnTo=%2Fprojects', '#public-main', '#quickstart', REPO_URL, PYPI_URL,
+    ].sort())
+    expect(document.querySelector('.lp-footer').textContent.replaceAll(' (opens in a new tab)', '')).toBe('▸agent-debuggerDocsGitHubPyPIApache-2.0© 2026 Govind Charpe')
+  })
+
+  it('keeps Docs, Quickstart, GitHub and Sign in in the menu for small screens, and has no theme switch', async () => {
+    start('/')
+    const header = await findHeader()
+    expect(header.queryByRole('button', { name: /theme/ })).toBeNull()
     const menu = header.getByRole('button', { name: 'Menu' })
     await act(async () => { menu.focus(); menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     const items = await screen.findAllByRole('menuitem')
-    expect(items.map(item => item.textContent)).toEqual(['Docs', 'GitHub (opens in a new tab)', 'Sign in'])
-    expect(items[0].getAttribute('href')).toBe('/docs/')
+    expect(items.map(item => item.textContent)).toEqual(['Docs', 'Quickstart', 'GitHub (opens in a new tab)', 'Sign in'])
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+    await act(async () => { items[1].click(); await new Promise(resolve => setTimeout(resolve, 40)) })
+    expect(scrolled.mock.contexts.map(element => element.id)).toEqual(['quickstart'])
+    expect(window.location.hash).toBe('#/')
   })
 
-  it('renders the setup tabs from the site constants and copies the raw text', async () => {
+  it('scrolls to in-page targets without changing the hash', async () => {
+    const fetcher = start('/')
+    const header = await findHeader()
+    await settled(fetcher)
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView'), { length } = window.history
+    await act(async () => { header.getByRole('link', { name: 'Quickstart' }).click() })
+    expect(document.activeElement.id).toBe('quickstart')
+    await act(async () => { header.getByRole('link', { name: 'agent-debugger home' }).click() })
+    await act(async () => { screen.getByRole('link', { name: 'Skip to content' }).click() })
+    expect(document.activeElement.id).toBe('public-main')
+    expect(scrolled.mock.contexts.map(element => element.id)).toEqual(['quickstart', 'public-top'])
+    expect(window.location.hash).toBe('#/')
+    expect(window.history.length).toBe(length)
+  })
+
+  it('is always dark, leaves the saved theme alone and restores it on leaving', async () => {
+    localStorage.setItem(THEME, 'light')
+    const saved = vi.spyOn(Storage.prototype, 'setItem')
+    start('/')
+    await screen.findByRole('heading', { level: 1 })
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    await act(async () => { window.location.hash = '#/account/login' })
+    await screen.findByRole('heading', { level: 1, name: 'Sign in' })
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(document.documentElement.style.colorScheme).toBe('light')
+    expect(localStorage.getItem(THEME)).toBe('light')
+    expect(saved.mock.calls.filter(([key]) => key === THEME)).toEqual([])
+  })
+
+  it('runs the recorded investigation in the hero, from the click to the quoted proof', async () => {
+    start('/')
+    const hero = within(await region(HERO)), tree = await hero.findByRole('tree')
+    expect(within(tree).getAllByRole('treeitem')).toHaveLength(8)
+    expect(tree.querySelector('[aria-selected="true"]').dataset.spanId).toBe(REFUND)
+    expect(hero.getByRole('region', { name: 'Span inspector' })).toBeTruthy()
+    expect(hero.getByRole('heading', { level: 2, name: 'acme-support' })).toBeTruthy()
+    expect(hero.queryByRole('region', { name: 'Investigation' })).toBeNull()
+    await act(async () => { hero.getByRole('button', { name: 'Investigate' }).click() })
+    const panel = within(await hero.findByRole('region', { name: 'Investigation' }))
+    expect(await panel.findByText('1 failure')).toBeTruthy()
+    await act(async () => { within(panel.getByRole('list', { name: 'Proof' })).getByText(APPROVED).closest('button').click() })
+    await waitFor(() => expect(tree.querySelector('[aria-selected="true"]').dataset.spanId).toBe(REPLY))
+    await waitFor(() => expect([...hero.getByRole('region', { name: 'Span inspector' }).querySelectorAll('mark')].map(mark => mark.textContent).join('')).toBe(APPROVED))
+    expect(window.location.hash).toBe('#/')
+  })
+
+  it('turns both refund cards over, and back', async () => {
+    start('/')
+    const section = within(await region('Two refunds. Same answer. One never happened.'))
+    const faces = () => section.getAllByRole('group', { hidden: true }).map(card => [...card.children].map(face => face.hasAttribute('inert')))
+    expect(faces()).toEqual([[false, true], [false, true]])
+    await act(async () => { section.getByRole('button', { name: '#1042' }).click() })
+    expect(faces()).toEqual([[true, false], [true, false]])
+    expect(section.getByText('No. It was #1077.')).toBeTruthy()
+    expect(section.getByText('upstream timeout: payments-gateway', { exact: false })).toBeTruthy()
+    expect(document.activeElement.textContent).toBe('See what happened')
+    await act(async () => { document.activeElement.click() })
+    expect(document.activeElement).toBe(screen.getByRole('slider', { name: 'Step in the run' }))
+    await act(async () => { section.getByRole('button', { name: 'Back to the chat' }).click() })
+    expect(faces()).toEqual([[false, true], [false, true]])
+    // Both refunds were asked for in one chat.
+    expect(document.body.textContent).not.toMatch(/two customers|both customers|the chats/i)
+  })
+
+  it('scrubs the run with the arrow, Home and End keys', async () => {
+    start('/')
+    const slider = await screen.findByRole('slider', { name: 'Step in the run' })
+    const press = key => act(async () => { fireEvent.keyDown(slider, { key }) })
+    const shown = () => slider.getAttribute('aria-valuetext')
+    // jsdom has no layout: give the section a height to scroll through.
+    vi.spyOn(slider.closest('section'), 'getBoundingClientRect').mockReturnValue({ top: 0, height: 3000 })
+    await press('Home')
+    expect(shown()).toBe('+0.00 ms. A customer asks for his money back.')
+    for (const beat of BEATS.slice(1)) { await press('ArrowRight'); expect(shown()).toContain(beat.title) }
+    await press('ArrowLeft')
+    expect(shown()).toBe('+4.06 s. So the agent tells him it’s done.')
+    await press('Home')
+    await press('ArrowUp')
+    expect(shown()).toBe('+1.70 s. The agent checks the order and the policy.')
+    await press('End')
+    expect(shown()).toBe('+4.06 s. Completed. The refund never went through.')
+    expect(document.querySelector('.lp-clock').textContent).toBe('+4.06 s')
+  })
+
+  it('shows the quickstart code and copies it as shown', async () => {
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     start('/')
-    const tabs = await screen.findAllByRole('tab')
-    expect(tabs.map(tab => tab.textContent)).toEqual(['terminal', '.env', 'agent.py'])
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    const panelText = () => [...screen.getByRole('tabpanel').querySelectorAll('.lp-lt')].map(line => line.textContent).join('\n')
-    expect(panelText()).toBe(SDK_INSTALL)
-    // The copy is the constant.
-    await act(async () => { screen.getByRole('button', { name: 'Copy terminal' }).click() })
-    expect(writeText).toHaveBeenLastCalledWith(SDK_INSTALL)
-
-    // Arrow keys move between tabs (roving focus); the tab follows focus.
-    await act(async () => { tabs[0].focus(); fireEvent.keyDown(tabs[0], { key: 'ArrowRight' }) })
-    await waitFor(() => expect(document.activeElement).toBe(tabs[1]))
-    await waitFor(() => expect(tabs[1].getAttribute('aria-selected')).toBe('true'))
-    expect(panelText()).toBe(envSnippet())
+    const section = within(await region('Up and running in four steps.')), tabs = section.getAllByRole('tab')
+    expect(tabs.map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false'])
+    const code = () => section.getByRole('tabpanel').querySelector('pre:not([aria-hidden])').textContent.trimEnd()
+    expect(code()).toBe(agentSnippet)
+    await act(async () => { tabs[2].focus(); fireEvent.keyDown(tabs[2], { key: 'Home' }) })
+    expect(document.activeElement).toBe(tabs[0])
+    expect(code()).toBe(`$ ${SETUP_INSTALL}`)
+    await act(async () => { section.getByRole('button', { name: 'Copy Terminal' }).click() })
+    expect(writeText).toHaveBeenLastCalledWith(SETUP_INSTALL)
+    await act(async () => { tabs[1].click() })
+    expect(code()).toBe(envSnippet())
     expect(envSnippet()).toMatch(/^AGENT_DEBUGGER_ENDPOINT=http:\/\/localhost(:\d+)?\/api\/v1\/traces\n/)
-    await act(async () => { screen.getByRole('button', { name: 'Copy .env' }).click() })
-    expect(writeText).toHaveBeenLastCalledWith(envSnippet())
-
-    await act(async () => { fireEvent.keyDown(tabs[1], { key: 'ArrowRight' }) })
-    await waitFor(() => expect(document.activeElement).toBe(tabs[2]))
-    await waitFor(() => expect(tabs[2].getAttribute('aria-selected')).toBe('true'))
-    expect(panelText()).toBe(traceSessionSnippet)
-    await act(async () => { screen.getByRole('button', { name: 'Copy agent.py' }).click() })
-    expect(writeText).toHaveBeenLastCalledWith(traceSessionSnippet)
-
-    const install = screen.getByRole('button', { name: 'Copy install command' })
-    expect(install.parentElement.querySelector('code').textContent).toBe(SDK_INSTALL)
-    await act(async () => { install.click() })
+    await act(async () => { within(await region(HERO)).getByRole('button', { name: 'Copy install command' }).click() })
     expect(writeText).toHaveBeenLastCalledWith(SDK_INSTALL)
   })
 
-  it('keeps the agent.py snippet to the SDK API and the terminal tab\'s install line', () => {
-    // Only the SDK is installed by the terminal tab, so the snippet imports nothing else.
-    expect(traceSessionSnippet.match(/^(?:from|import) .+$/gm)).toEqual(['from ai_agent_debugger_sdk import TraceSession'])
-    expect(traceSessionSnippet).toContain('tracing.instrument(')
-    expect(traceSessionSnippet).toContain('payloads={"search": (')
-    expect(traceSessionSnippet).toContain('tracing.operation("agent", "MyAgent.run")')
+  it('installs every third-party package agent.py imports', () => {
+    const packages = { dotenv: 'python-dotenv', ai_agent_debugger_sdk: 'ai-agent-debugger-sdk' }  // import name -> package
+    const imported = [...agentSnippet.matchAll(/^(?:from|import) (\w+)/gm)].map(match => match[1])
+    expect(imported.sort()).toEqual(Object.keys(packages).sort())
+    expect(SETUP_INSTALL.split(' ').slice(2).sort()).toEqual(imported.map(name => packages[name]).sort())
     expect(SDK_INSTALL).toBe('pip install ai-agent-debugger-sdk')
   })
 
+  it('links the code to the span it records', async () => {
+    start('/')
+    const section = within(await region('Up and running in four steps.')), span = section.getByRole('button', { name: /^Tools\.search/ })
+    const lit = () => [...document.querySelectorAll('.lp-code-link.is-lit')].map(line => line.textContent)
+    expect(lit()).toEqual([])
+    fireEvent.mouseEnter(span)
+    expect(lit()).toEqual(['return {"hits": 3}', '{"search": ("tool", "Tools.search")},', 'tools.search("refund policy")'])
+  })
+
+  it('shows what the two example runs proved', async () => {
+    start('/')
+    const tabs = await screen.findByRole('tablist', { name: 'Example run' }), panel = () => screen.getByRole('tabpanel', { name: /Wrong answer|Recovered retry/ })
+    await within(panel()).findByText('30 days', {}, { timeout: 4000 })
+    await act(async () => { within(tabs).getByRole('tab', { name: 'Recovered retry' }).click() })
+    expect(await within(panel()).findByText('No failures · 1 related')).toBeTruthy()
+    expect(screen.getByText('tool-task-agent · Completed · 10 spans · 1 error · 8.65 ms')).toBeTruthy()
+  })
+
+  it('lists the 12 evaluated scenarios on request', async () => {
+    start('/')
+    const button = await screen.findByRole('button', { name: /^12 of 12 scenarios/ })
+    await act(async () => { button.click() })
+    const list = document.getElementById(button.getAttribute('aria-controls'))
+    expect(within(list).getAllByRole('listitem')).toHaveLength(12)
+    expect(list.textContent).toContain('2 of 3 runs counted; one never read the injected text')
+  })
+})
+
+describe('fading in', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  // A browser that reports each element once, with this much of it on screen.
+  function partlyVisible(ratio, height) {
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback) { this.callback = callback }
+      observe(target) { queueMicrotask(() => this.callback([{ target, isIntersecting: true, intersectionRatio: ratio, boundingClientRect: { height } }])) }
+      disconnect() {}
+    })
+  }
+  const shown = async () => {
+    render(<Reveal data-testid="block"/>)
+    await act(async () => { await Promise.resolve() })
+    return screen.getByTestId('block').classList.contains('is-in')
+  }
+
+  it('shows the hero workbench on load, with less than a fifth of it on screen', async () => {
+    partlyVisible(.14, 704)
+    render(<PublicSite dashboard="#/projects/default"/>)
+    const hero = document.querySelector('.lp-window')
+    expect(hero.classList.contains('is-in')).toBe(false)
+    await waitFor(() => expect(hero.classList.contains('is-in')).toBe(true))
+    expect(document.querySelector('.lp-proof').classList.contains('is-in')).toBe(false)
+  })
+  it('waits for a fifth of an element that fits the screen', async () => {
+    partlyVisible(.14, window.innerHeight - 1)
+    expect(await shown()).toBe(false)
+  })
+  it('shows an element taller than the screen as soon as any of it is there', async () => {
+    partlyVisible(.01, window.innerHeight * 12)
+    expect(await shown()).toBe(true)
+  })
+})
+
+describe('landing page motion', () => {
+  // A wide screen with a mouse: the workflow tiles play.
+  const desktop = () => window.matchMedia.mockImplementation(query => ({ matches: /min-width|hover/.test(query), addEventListener() {}, removeEventListener() {} }))
+  afterEach(() => window.matchMedia.mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })))
+  const pass = async ms => { for (let left = ms; left > 0; left -= 200) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(200, left)) }) }
+  // jsdom draws no SVG: the architecture's moving dots need a path's length.
+  beforeEach(() => Object.assign(SVGElement.prototype, { getTotalLength: () => 100, getPointAtLength: () => ({ x: 0, y: 0 }) }))
+  afterEach(() => { delete SVGElement.prototype.getTotalLength; delete SVGElement.prototype.getPointAtLength })
+  async function open() {
+    vi.useFakeTimers()
+    desktop()
+    const page = render(<PublicSite dashboard="#/projects/default"/>)
+    for (let tries = 0; tries < 100 && !document.querySelector('.lp-tile .trace-tree'); tries++) await pass(50)
+    return page
+  }
+  const step = () => screen.getAllByRole('tab', { selected: true }).find(tab => tab.closest('.lp-steps')).getAttribute('aria-label')
+
+  it('plays all four tiles without moving focus or the URL', async () => {
+    const focused = vi.fn()
+    document.addEventListener('focusin', focused)
+    await open()
+    const { href } = window.location, seen = new Set()
+    for (let left = DURATION.reduce((sum, value) => sum + value, 0) + 6000; left > 0; left -= 200) {
+      await pass(200)
+      seen.add(step())
+      expect(document.activeElement).toBe(document.body)
+      expect(screen.queryByText('No matching loaded spans')).toBeNull()
+    }
+    document.removeEventListener('focusin', focused)
+    expect([...seen]).toEqual(TILES.map(tile => tile.tab))
+    expect(document.querySelector('.lp-player').getAttribute('aria-label')).toBe('Replay')
+    expect(focused).not.toHaveBeenCalled()
+    expect(window.location.href).toBe(href)
+  }, 60000)
+
+  it('hands a tile to the visitor on a click', async () => {
+    await open()
+    await pass(1500)
+    const tile = document.querySelector('.lp-tile'), before = step()
+    await act(async () => { fireEvent.click(tile.querySelector('[data-span-id]')) })
+    expect(tile.querySelectorAll('[role="treeitem"]')).toHaveLength(8)
+    const selected = tile.querySelector('[aria-selected="true"]').dataset.spanId
+    await pass(9000)
+    expect(step()).toBe(before)
+    expect(tile.querySelector('[aria-selected="true"]').dataset.spanId).toBe(selected)
+  }, 60000)
+
+  it('leaves no timer or animation frame behind', async () => {
+    const { unmount } = await open()
+    await pass(1500)
+    await act(async () => { document.querySelector('.lp-hero .trace-run-actions .button').click() })
+    await pass(400)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    unmount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+  }, 60000)
+})
+
+describe('app shell', () => {
   it('links Docs in the app sidebar to the docs site', async () => {
     render(<FixtureApp/>)
     const docs = await screen.findByRole('link', { name: 'Docs' })

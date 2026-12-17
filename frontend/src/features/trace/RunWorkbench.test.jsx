@@ -19,8 +19,8 @@ function Loaded({ adapters, ...props }) {
   const trace = useTraceRead(adapters.traceRepository, 'default', RUN)
   return <><button onClick={trace.retry}>Read again</button><RunWorkbench trace={trace} route={route} repository={adapters.traceRepository} investigationRepository={adapters.investigationRepository} receivedOnly pollMs={50} {...props}/></>
 }
-function Recorded({ name = 'one', ...props }) {
-  const [adapters] = useState(() => createDurableAdapters(createRecordedFetcher(recording)))
+function Recorded({ name = 'one', investigated, ...props }) {
+  const [adapters] = useState(() => createDurableAdapters(createRecordedFetcher(recording, { investigated })))
   const [ready, setReady] = useState(false)
   useEffect(() => { adapters.projectAdapter.listProjects().then(() => setReady(true)) }, [adapters])
   return <section aria-label={name}>{ready && <Loaded adapters={adapters} {...props}/>}</section>
@@ -100,6 +100,13 @@ describe('embedded workbench', () => {
     expect(panel()).toBeTruthy()
   })
 
+  it('reports the selected span, at the start and after each choice', async () => {
+    const onSelect = vi.fn()
+    render(<Recorded embedded initial={{ span: REFUND }} onSelect={onSelect}/>)
+    fireEvent.click(await row(AGENT))
+    expect(onSelect.mock.calls).toEqual([[REFUND], [AGENT]])
+  })
+
   it('starts with nothing selected and both side panes closed by default', async () => {
     render(<Recorded embedded/>)
     expect(await selected()).toBeUndefined()
@@ -152,6 +159,77 @@ describe('embedded workbench', () => {
     render(<Recorded embedded/>)
     await user.click(await row(REFUND))
     expect(divider().getAttribute('aria-valuenow')).toBe(before)
+  })
+})
+
+describe('demo state', () => {
+  const OUTPUT = { field: 'output_payload', key: null, eventIndex: null, quote: APPROVED }
+  const FINDING = { span: REFUND, panelOpen: true }, PROOF = { span: REPLY, panelOpen: true, cite: OUTPUT }
+  const pressed = name => screen.getByRole('button', { name }).getAttribute('aria-pressed')
+  const formatOf = label => within(within(inspector()).getByRole('region', { name: label })).getByRole('button', { name: 'Raw' }).getAttribute('aria-pressed')
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+
+  it.each(['wide', 'narrow'])('shows each state the parent sets, moves no focus, scrolls no page and leaves the URL alone (%s)', async size => {
+    if (size === 'narrow') narrow()
+    const { hash } = window.location, { length } = window.history
+    const replace = vi.spyOn(window.history, 'replaceState'), focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {}), intoView = vi.spyOn(Element.prototype, 'scrollIntoView')
+    const { rerender } = render(<Recorded embedded investigated demo={{ span: AGENT }}/>)
+    expect(await selected()).toBe(AGENT)
+    expect(inspector()).toBeTruthy()
+    expect(panel()).toBeNull()
+    rerender(<Recorded embedded investigated demo={{ span: REFUND, tab: 'Errors' }}/>)
+    expect(await within(inspector()).findByRole('tab', { name: /Errors/, selected: true })).toBeTruthy()
+    rerender(<Recorded embedded investigated demo={{ span: REFUND, format: 'Raw' }}/>)
+    await settle()
+    expect(formatOf('Result')).toBe('true')
+    rerender(<Recorded embedded investigated demo={FINDING}/>)
+    expect(await within(panel()).findByText('1 failure')).toBeTruthy()
+    rerender(<Recorded embedded investigated demo={PROOF}/>)
+    expect(await selected()).toBe(REPLY)
+    await waitFor(() => expect(inspector().querySelector('.cited-quote')?.textContent).toBe(APPROVED))
+    rerender(<Recorded embedded investigated demo={{ view: 'timeline' }}/>)
+    expect(pressed('Timeline')).toBe('true')
+    expect(await selected()).toBeUndefined()
+    expect(inspector()).toBeNull()
+    expect(panel()).toBeNull()
+    await settle()
+    for (const spy of [focus, scrollTo, intoView, replace]) expect(spy).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(document.body)
+    expect([window.location.hash, window.history.length]).toEqual([hash, length])
+  })
+
+  it('keeps what the visitor did until the parent sets a new state', async () => {
+    const user = userEvent.setup(), demo = { span: REFUND, inspectorOpen: true }
+    const { rerender } = render(<Recorded embedded investigated demo={demo}/>)
+    await user.click(await row(AGENT))
+    await user.click(screen.getByRole('button', { name: 'Timeline' }))
+    rerender(<Recorded embedded investigated demo={demo}/>)
+    await user.click(screen.getByRole('button', { name: 'Read again' }))
+    await settle()
+    expect(await selected()).toBe(AGENT)
+    expect(pressed('Timeline')).toBe('true')
+    rerender(<Recorded embedded investigated demo={{ ...demo }}/>)
+    expect(await selected()).toBe(REFUND)
+    expect(pressed('Tree')).toBe('true')
+  })
+
+  it('takes no focus when it reopens a panel the visitor had opened and closed', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<Recorded embedded investigated demo={{ span: REFUND }}/>)
+    await user.click(await screen.findByRole('button', { name: /^Investigation ·/ }))
+    expect(document.activeElement).toBe(panel())
+    await user.click(within(panel()).getByRole('button', { name: 'Close investigation' }))
+    const before = document.activeElement
+    rerender(<Recorded embedded investigated demo={{ ...FINDING }}/>)
+    expect(panel()).toBeTruthy()
+    expect(document.activeElement).toBe(before)
+  })
+
+  it('is ignored outside embedded mode', async () => {
+    render(<TooltipProvider><Recorded cache={new Map()} demo={FINDING}/></TooltipProvider>)
+    expect(await selected()).toBeUndefined()
+    expect(panel()).toBeNull()
   })
 })
 

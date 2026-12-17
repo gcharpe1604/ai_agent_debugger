@@ -1,4 +1,4 @@
-import { useState, useEffect, useSyncExternalStore } from 'react'
+import { useState, useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
 
 const prefix = 'agent-debugger.frontend.v1.'
 // `allowed` is a list of accepted values or a predicate for open-ended ones
@@ -39,11 +39,23 @@ function subscribeTheme(callback) {
   themeListeners.add(callback); window.addEventListener('storage', storage)
   return () => { themeListeners.delete(callback); window.removeEventListener('storage', storage) }
 }
+const applyTheme = theme => { document.documentElement.dataset.theme = theme; document.documentElement.style.colorScheme = theme }
 export function useTheme() {
   const preference = useSyncExternalStore(subscribeTheme, themeSnapshot, () => 'system')
   const setPreference = setThemePreference
   const systemDark = useSyncExternalStore(subscribe, snapshot, () => false)
   const resolved = preference === 'system' ? systemDark ? 'dark' : 'light' : preference
-  useEffect(() => { document.documentElement.dataset.theme = resolved; document.documentElement.style.colorScheme = resolved }, [resolved])
+  useEffect(() => { applyTheme(resolved) }, [resolved])
   return { preference, setPreference, resolved }
+}
+// One theme for a page that has only one, while it is mounted. The saved preference is not written,
+// and the document goes back to it when the page leaves. Not for a page that also calls useTheme().
+export function useFixedTheme(theme) {
+  useLayoutEffect(() => {
+    applyTheme(theme)
+    return () => {
+      const preference = themeSnapshot()
+      applyTheme(preference === 'system' ? snapshot() ? 'dark' : 'light' : preference)
+    }
+  }, [theme])
 }

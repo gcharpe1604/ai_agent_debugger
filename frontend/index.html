@@ -2,6 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- The theme before the first paint: the landing page is dark, every other route has the saved or
+         system theme. Only reads storage. React takes over in src/app/preferences.js; the colours are
+         --color-bg in src/styles/tokens.css, which has not arrived yet. -->
+    <script id="first-theme">
+      (function () {
+        var landing = /^(#\/?)?(\?|$)/.test(location.hash) && new URLSearchParams(location.search).get('source') !== 'local'
+        var theme = 'dark'
+        if (!landing) {
+          try { theme = localStorage.getItem('agent-debugger.frontend.v1.theme') } catch (error) { theme = null }
+          if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.dataset.theme = theme
+        document.documentElement.style.colorScheme = theme
+      })()
+    </script>
+    <style id="first-background">
+      html { background: #fff; }
+      html[data-theme="dark"] { background: hsl(0 0% 5.5%); }
+    </style>
     <link rel="icon" type="image/svg+xml" href="/debugger.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#181818" />

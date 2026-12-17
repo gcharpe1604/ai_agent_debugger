@@ -315,8 +315,10 @@
 .readable-view .json-string { color: var(--color-text); }
 .readable-scalar { padding: var(--space-1) 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .trace-columns .trace-duration-cell { text-align: right; }
-/* A narrow tree pane: the Errors filter keeps its icon and accessible name only. */
-@container (max-width: 760px) {
+/* A narrow tree pane: the Errors filter keeps its icon and accessible name only, and the search
+   field gives way, so the buttons after it stay in view. */
+@container (max-width: 800px) {
+  .trace-toolbar .trace-search { min-width: 120px; }
   .trace-toolbar .trace-error-filter { width: var(--control-height); padding: 0; justify-content: center; }
   .trace-toolbar .trace-error-filter span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

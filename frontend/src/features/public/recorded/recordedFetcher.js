@@ -2,15 +2,15 @@
 // createDurableAdapters(fetcher). `recording` is { run, spans, latest, steps }: the trace read,
 // the span reads by span ID, the newest investigation attempt and its steps.
 // Until it is asked for, there is no investigation; then the attempt reads as running once
-// and completed after that. Each fetcher has its own state. Nothing goes to the network:
+// and completed after that. With `investigated` it is completed from the start. Each fetcher has its own state. Nothing goes to the network:
 // a request the recording cannot answer throws.
 const PROJECT = '/api/v1/projects/default'
 
-export function createRecordedFetcher(recording) {
+export function createRecordedFetcher(recording, { investigated = false } = {}) {
   const { run, spans, latest, steps } = recording
   const runPath = `${PROJECT}/runs/${run.run.trace_id}`
   const attemptPath = `/api/v1/investigations/${latest.attempt_id}`
-  let requested = false, running = false
+  let requested = investigated, running = false
   const answers = new Map([
     ['GET /api/v1/projects', () => [{ id: 'default', name: 'default' }]],
     [`GET ${PROJECT}/runs`, () => ({ project: 'default', runs: [run.run], next_cursor: null })],
