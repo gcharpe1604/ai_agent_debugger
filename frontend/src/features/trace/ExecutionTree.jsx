@@ -25,7 +25,7 @@ export function TreeGuides({ row, branch = false, capped = false }) {
   </span>
 }
 
-export default function ExecutionTree({ index, rows, ui, treeRef, select, patch, toggle, filtered, columns = ['name', 'start', 'type', 'duration'], pathIds = new Set(), timing, timeWindow, receivedOnly, badges = new Map() }) {
+export default function ExecutionTree({ index, rows, ui, treeRef, select, patch, toggle, filtered, columns = ['name', 'start', 'type', 'duration'], pathIds = new Set(), timing, timeWindow, receivedOnly, badges = new Map(), idPrefix = '' }) {
   const timeline = ui.view === 'timeline'
   const size = useElementSize(treeRef)
   const active = rows.some(row => row.id === ui.active && row.span) ? ui.active : rows.find(row => row.span)?.id
@@ -68,7 +68,7 @@ export default function ExecutionTree({ index, rows, ui, treeRef, select, patch,
     if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) event.preventDefault()
     if (target) move(target.id)
   }
-  return <div className="trace-tree" role="tree" aria-label="Execution spans" aria-activedescendant={active ? `trace-row-${active}` : undefined} tabIndex="0" ref={treeRef} onKeyDown={keyboard} onScroll={event => {
+  return <div className="trace-tree" role="tree" aria-label="Execution spans" aria-activedescendant={active ? `${idPrefix}trace-row-${active}` : undefined} tabIndex="0" ref={treeRef} onKeyDown={keyboard} onScroll={event => {
     const scrollTop = event.currentTarget.scrollTop
     const row = rows[Math.floor(scrollTop / ROW_HEIGHT)]
     patch({ scrollTop, anchor: row ? { id: row.id, offset: scrollTop % ROW_HEIGHT } : null })
@@ -83,7 +83,7 @@ export default function ExecutionTree({ index, rows, ui, treeRef, select, patch,
         const disclosure = canExpand(row)
         const cap = timeline ? 3 : 6
         const type = types.includes(row.span.type) ? row.span.type : 'custom'
-        return <div key={row.id} id={`trace-row-${row.id}`} role="treeitem" data-span-id={row.id} className={`trace-row trace-grid${ui.selected === row.id ? ' selected' : ''}${active === row.id ? ' keyboard-active' : ''}`} data-on-path={pathIds.has(row.id) || undefined} style={{ top: row.index * ROW_HEIGHT }} aria-level={row.depth + 1} aria-posinset={row.position} aria-setsize={row.siblings} aria-selected={ui.selected === row.id} aria-expanded={disclosure ? row.expanded : undefined} aria-label={`${name} · ${typeLabel(row.span.type)} · ${statusText(row.span.status)} · ${durationText(row.span.duration)} · ${row.id}${badges.has(row.id) ? ` · ${badgeText(row.id)}` : ''}${row.context ? ' · Ancestor context' : ''}`} aria-description={(timeline ? intervalLabel(timing.byId.get(row.id)) + '; ' : '') + `${row.childLoaded} loaded children; ${row.childKnown === null ? 'total unknown' : `${row.childKnown} known children`}`} title={`${row.span.name}\nSpan ${row.id}\nRecorded parent ${(row.span.recordedParentId === undefined ? row.span.parentId : row.span.recordedParentId) ?? 'root'}\nDepth ${row.depth + 1}`} onClick={() => { treeRef.current.focus({ preventScroll: true }); select(row.id) }}>
+        return <div key={row.id} id={`${idPrefix}trace-row-${row.id}`} role="treeitem" data-span-id={row.id} className={`trace-row trace-grid${ui.selected === row.id ? ' selected' : ''}${active === row.id ? ' keyboard-active' : ''}`} data-on-path={pathIds.has(row.id) || undefined} style={{ top: row.index * ROW_HEIGHT }} aria-level={row.depth + 1} aria-posinset={row.position} aria-setsize={row.siblings} aria-selected={ui.selected === row.id} aria-expanded={disclosure ? row.expanded : undefined} aria-label={`${name} · ${typeLabel(row.span.type)} · ${statusText(row.span.status)} · ${durationText(row.span.duration)} · ${row.id}${badges.has(row.id) ? ` · ${badgeText(row.id)}` : ''}${row.context ? ' · Ancestor context' : ''}`} aria-description={(timeline ? intervalLabel(timing.byId.get(row.id)) + '; ' : '') + `${row.childLoaded} loaded children; ${row.childKnown === null ? 'total unknown' : `${row.childKnown} known children`}`} title={`${row.span.name}\nSpan ${row.id}\nRecorded parent ${(row.span.recordedParentId === undefined ? row.span.parentId : row.span.recordedParentId) ?? 'root'}\nDepth ${row.depth + 1}`} onClick={() => { treeRef.current.focus({ preventScroll: true }); select(row.id) }}>
         <div className="trace-operation" data-type={type} data-error={row.span.status === 'ERROR' || undefined} style={{ '--span-depth': Math.min(row.depth, cap) }}>
           {row.depth <= cap && <TreeGuides row={row} branch={disclosure} capped={row.depth >= cap}/>}
           {disclosure ? <button className={`tree-disclosure ${row.expanded ? 'expanded' : ''}`} data-disclosure="true" tabIndex="-1" aria-label={`${row.expanded ? 'Collapse' : 'Expand'} ${row.span.name}`} aria-disabled={filtered} title={filtered ? 'Matching ancestor paths stay visible while filtering' : undefined} onClick={event => { event.stopPropagation(); if (!filtered) toggle(row.id) }}><Icon name="chevron"/></button> : <span className="tree-disclosure"/>}

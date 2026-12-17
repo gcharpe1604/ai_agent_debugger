@@ -1,6 +1,9 @@
 /* Design tokens. Imported before every other stylesheet; components use these
-   names only, never raw colours, font sizes or spacing values. */
-:root {
+   names only, never raw colours, font sizes or spacing values.
+   The light values also apply to any element marked light, so a light section can
+   sit inside a dark page. Such a section sets its own color and background. */
+:root,
+[data-theme="light"] {
   color-scheme: light;
 
   /* Type: Inter for the UI, JetBrains Mono only for IDs, code and JSON. */
