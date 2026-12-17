@@ -175,7 +175,7 @@ function SpanDetails({ span, data, copy }) {
   </Popover>
 }
 
-export default function SpanInspector({ repository, projectId, runId, span, path = [], ui, patch, dispatch, backLabel, close, jump, inspectorRef }) {
+export default function SpanInspector({ repository, projectId, runId, span, path = [], ui, patch, dispatch, backLabel, close, jump, inspectorRef, idPrefix = '' }) {
   const { data, busy, error, retry } = useSpanRead(repository, projectId, runId, span.id)
   const body = useRef(null)
   // What an investigation finding cites on this span, for a few seconds: { field, key, eventIndex, quote }.
@@ -213,12 +213,12 @@ export default function SpanInspector({ repository, projectId, runId, span, path
     if (tab === 'Events') return <div className="inspector-tab-content">{data.events === undefined ? <p>Events unavailable in this capture.</p> : !data.events.length ? <p>No recorded events.</p> : data.events.map((event, index) => { const eventCite = cite?.eventIndex === index ? cite : null; return <section className="recorded-event" key={index} data-cited={cited(eventCite, 'event')}><h3><Marked text={event.name} quote={quoteIn(eventCite, 'event')}/></h3><p className="secondary">{Number.isFinite(event.atMs) ? `Recorded offset ${durationText(event.atMs)}` : 'Time not recorded'}</p><JsonView value={event.attributes || {}} quote={quoteIn(eventCite, 'event')}/></section> })}</div>
     return <SpanErrors data={data} span={span} ui={ui} patch={patch} cite={cite}/>
   }
-  return <section id="span-inspector" className="span-inspector" role="region" aria-label="Span inspector" aria-describedby="span-title" tabIndex="-1" ref={inspectorRef}>
+  return <section id={`${idPrefix}span-inspector`} className="span-inspector" role="region" aria-label="Span inspector" aria-describedby={`${idPrefix}span-title`} tabIndex="-1" ref={inspectorRef}>
     {backLabel && <button className="inspector-back" onClick={close}><Icon name="back"/>{backLabel}</button>}
     <header className="inspector-header">
       <div className="inspector-identity">
         {path.length > 0 && <nav className="inspector-path" aria-label="Span ancestry"><ol>{breadcrumb(path).map((item, position) => <li key={item.span?.id ?? `hidden-${position}`}>{item.span ? <button type="button" className="text-button" onClick={() => jump(item.span.id)} title={`${item.span.name} · ${item.span.id}`}>{operationLabel(item.span)}</button> : <span title={`${item.hidden} more ${item.hidden === 1 ? 'ancestor' : 'ancestors'}`}>…</span>}</li>)}</ol></nav>}
-        <div className="inspector-operation" data-type={span.type}><Icon name={span.type}/><h2 id="span-title" title={span.name}>{operationLabel(span)}</h2></div>
+        <div className="inspector-operation" data-type={span.type}><Icon name={span.type}/><h2 id={`${idPrefix}span-title`} title={span.name}>{operationLabel(span)}</h2></div>
         <div className="inspector-meta">
           <StatusLabel state={span.status}>{statusText(span.status)}</StatusLabel>
           <span className="inspector-fact tabular" title={exactDuration(span.duration)}><Icon name="timer"/>{durationText(span.duration)}</span>

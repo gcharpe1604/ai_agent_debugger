@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } 
 import { parseRoute } from '../../app/routes.jsx'
 import { useSessionValue } from '../../app/sessionMemory.js'
 import { ROW_HEIGHT, ancestors, buildIndex, restoreAnchor, visibleTree, knownCount, operationLabel } from './treeModel.js'
-import { autoSelectedSpan, initialTraceState, traceReducer } from './traceState.js'
+import { autoSelectedSpan, embeddedTraceState, initialTraceState, traceReducer } from './traceState.js'
 import { useElementSize } from './useElementSize.js'
 import ExecutionTree from './ExecutionTree.jsx'
 import TraceToolbar from './TraceToolbar.jsx'
@@ -24,14 +24,16 @@ const columnLabels = { name: 'Name', id: 'Span ID', start: 'Start', type: 'Type'
 // minimum widths do not fit, the inspector replaces the tree (single pane).
 // `investigation` ({ open, revision, close, badges, render }) adds the investigation panel as a
 // further pane on the right; where only one side pane fits, the one opened last is shown.
-export default function TraceWorkspace({ data, route, repository, cache, loadMore, busy, error, retryRead, receivedOnly = false, investigation }) {
+// `embedded`, `initial` and `idPrefix`: see RunWorkbench.
+export default function TraceWorkspace({ data, route, repository, cache, loadMore, busy, error, retryRead, receivedOnly = false, investigation, embedded = false, initial, idPrefix = '' }) {
   const scope = `${route.projectId}/${route.runId}`
-  const [widthPreference, setWidthPreference] = useSessionValue('trace.inspector.width', null)
-  const [investigationWidth, setInvestigationWidth] = useSessionValue('trace.investigation.width', null)
+  const [widthPreference, setWidthPreference] = useSessionValue(embedded ? null : 'trace.inspector.width', null)
+  const [investigationWidth, setInvestigationWidth] = useSessionValue(embedded ? null : 'trace.investigation.width', null)
   const index = useMemo(() => buildIndex(data.spans), [data.spans])
   const timing = useMemo(() => buildTimingIndex(data.spans, data.run.durationMs), [data.spans, data.run.durationMs])
   const total = knownCount(data.knownCount)
   const [ui, dispatch] = useReducer(traceReducer, null, () => {
+    if (embedded) return embeddedTraceState(initial)
     const cached = cache.get(scope)
     const state = initialTraceState(route.search, cached)
     const firstError = autoSelectedSpan(route.search, cached, data.run)
@@ -46,6 +48,7 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
   const patch = useCallback(value => dispatch({ type: 'patch', value }), [dispatch])
   const root = useRef(null), treeRef = useRef(null), inspectorRef = useRef(null)
   const returnFocus = useRef(false)
+  const openingSeen = useRef(undefined)
   const size = useElementSize(root)
   const expanded = useMemo(() => { const collapsed = new Set(ui.collapsed); return new Set(data.spans.filter(span => !collapsed.has(span.id)).map(span => span.id)) }, [data.spans, ui.collapsed])
   const view = useMemo(() => visibleTree(index, expanded, { search: ui.search, type: ui.type, status: ui.status }), [index, expanded, ui.search, ui.type, ui.status])
@@ -66,15 +69,16 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
   const selectedPosition = view.rows.findIndex(row => row.id === ui.selected)
   const selectionHidden = !!span && (selectedPosition < 0 || selectedPosition * ROW_HEIGHT < top || (selectedPosition + 1) * ROW_HEIGHT > top + explorerSize.height)
   const timeWindow = ui.timeWindow ? normalizeWindow(ui.timeWindow, timing.navigationExtent) : { start: timing.extent.start, end: timing.extent.end }
-  useEffect(() => { cache.set(scope, { ...ui, cite: null, limit: data.spans.length, investigation: !!investigation?.open }) }, [cache, scope, ui, data.spans.length, investigation?.open])
+  useEffect(() => { if (!embedded) cache.set(scope, { ...ui, cite: null, limit: data.spans.length, investigation: !!investigation?.open }) }, [embedded, cache, scope, ui, data.spans.length, investigation?.open])
   const writeUrl = useCallback(values => {
+    if (embedded) return
     // Several controls may update during one click (for example restore + dismiss).
     // Merge into the current URL so a later dismissal cannot overwrite that query.
     const p = new URLSearchParams(parseRoute(window.location.hash).search)
     for (const [key, value] of Object.entries(values)) { if (value) p.set(key, value); else p.delete(key) }
     window.history.replaceState(null, '', `#/projects/${route.projectId}/runs/${route.runId}${p.size ? '?' + p : ''}`)
     window.dispatchEvent(new HashChangeEvent('hashchange'))
-  }, [route.projectId, route.runId])
+  }, [embedded, route.projectId, route.runId])
   const close = useCallback(() => {
     returnFocus.current = single || inspectorRef.current?.contains(document.activeElement)
     patch({ open: false }); writeUrl({ panel: 'closed' })
@@ -83,14 +87,22 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
     // The narrow explorer becomes focusable only after the inspector is removed.
     if (!ui.open && returnFocus.current) { treeRef.current?.focus({ preventScroll: true }); returnFocus.current = false }
   }, [ui.open])
-  useEffect(() => { if (single && open) inspectorRef.current?.focus({ preventScroll: true }) }, [single, open, span])
+  useEffect(() => { if (!embedded && single && open) inspectorRef.current?.focus({ preventScroll: true }) }, [embedded, single, open, span])
+  // Embedded, a mount, a resize or new data must not take focus from the page: only the user opening a span does.
+  useEffect(() => {
+    if (openingSeen.current === ui.opening) return
+    openingSeen.current = ui.opening
+    if (embedded && single && open) inspectorRef.current?.focus({ preventScroll: true })
+  }, [embedded, single, open, ui.opening])
   function filter(value) {
     dispatch({ type: 'filter', value })
     const next = { ...ui, ...value }
     writeUrl({ spanSearch: next.search, spanType: next.type, spanStatus: next.status })
   }
+  // `opening` counts the spans the user opened.
+  const opening = (ui.opening || 0) + 1
   function select(id) {
-    patch({ selected: id, active: id, open: true, over: investigation?.revision, cite: null, notice: '' })
+    patch({ opening, selected: id, active: id, open: true, over: investigation?.revision, cite: null, notice: '' })
     writeUrl({ span: id, panel: '' })
   }
   // `cite` ({ field, key, eventIndex, quote }) also shows and highlights the place a finding cites on the span.
@@ -100,7 +112,7 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
     const currentVisible = view.rows.some(row => row.id === id)
     const reveal = !currentVisible && view.filtered ? { search: ui.search, type: ui.type, status: ui.status } : ui.reveal
     const cited = cite?.field ? { cite: { spanId: id, ...cite }, ...citedView(cite, index.byId.get(id), ui) } : { cite: null }
-    patch({ selected: id, active: id, open: true, over: investigation?.revision, ...cited, collapsed: ui.collapsed.filter(value => !parents.includes(value)), anchor: { id, offset: 0 }, reveal, ...(reveal ? { search: '', type: '', status: '' } : {}), pending: null, notice: '' })
+    patch({ opening, selected: id, active: id, open: true, over: investigation?.revision, ...cited, collapsed: ui.collapsed.filter(value => !parents.includes(value)), anchor: { id, offset: 0 }, reveal, ...(reveal ? { search: '', type: '', status: '' } : {}), pending: null, notice: '' })
     writeUrl({ span: id, panel: '', ...(reveal ? { spanSearch: '', spanType: '', spanStatus: '' } : {}) })
   }
   function switchView(next) { patch({ view: next }); writeUrl({ view: next }) }
@@ -145,12 +157,12 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
       {error && <div className="trace-notice error-text" role="alert">{error} · Previously loaded structure remains visible.<button className="text-button" onClick={retryRead}>Retry structure read</button></div>}
       {ui.view === 'timeline' && <TimelineControls timing={timing} window={timeWindow} selected={timing.byId.get(ui.selected)} change={timeWindowChange}/>}
       {ui.view === 'timeline' ? <TimelineAxis window={timeWindow} available={timing.extent.available}/> : <div className="trace-columns trace-grid">{columns.map(column => <span key={column} className={`trace-${column}-cell`}>{columnLabels[column]}</span>)}</div>}
-      <ExecutionTree index={index} rows={view.rows} ui={{ ...ui, scrollTop: top }} treeRef={treeRef} select={select} patch={patch} toggle={toggleBranch} filtered={view.filtered} columns={columns} pathIds={pathIds} timing={timing} timeWindow={timeWindow} receivedOnly={receivedOnly} badges={investigation?.badges}/>
+      <ExecutionTree index={index} rows={view.rows} ui={{ ...ui, scrollTop: top }} treeRef={treeRef} select={select} patch={patch} toggle={toggleBranch} filtered={view.filtered} columns={columns} pathIds={pathIds} timing={timing} timeWindow={timeWindow} receivedOnly={receivedOnly} badges={investigation?.badges} idPrefix={idPrefix}/>
       <footer className="trace-footer"><span>{view.rows.filter(row => row.span).length.toLocaleString('en')} operations in hierarchy view{busy ? ' · Loading structure…' : ''}</span>{total !== null && data.spans.length < total && <button className="text-button" disabled={busy} onClick={() => loadMore(Math.min(total, data.spans.length + 420))}>Load {Math.min(420, total - data.spans.length)} more local spans</button>}</footer>
     </div>
-    {open && !single && <SplitDivider value={layout.inspector} min={INSPECTOR_MIN_WIDTH} max={layout.max.inspector} onChange={setWidthPreference} onReset={() => setWidthPreference(null)} label="Resize span inspector" controls="span-inspector"/>}
-    {open && <SpanInspector repository={repository} projectId={route.projectId} runId={route.runId} span={span} path={path} ui={ui} patch={patch} dispatch={dispatch} backLabel={investigation?.open && !panelShown ? 'Back to investigation' : single ? 'Back to execution' : null} close={close} jump={jump} inspectorRef={inspectorRef}/>}
-    {panelShown && !single && <SplitDivider value={layout.investigation} min={INSPECTOR_MIN_WIDTH} max={layout.max.investigation} onChange={setInvestigationWidth} onReset={() => setInvestigationWidth(null)} label="Resize investigation panel" controls="investigation-panel"/>}
+    {open && !single && <SplitDivider value={layout.inspector} min={INSPECTOR_MIN_WIDTH} max={layout.max.inspector} onChange={setWidthPreference} onReset={() => setWidthPreference(null)} label="Resize span inspector" controls={`${idPrefix}span-inspector`}/>}
+    {open && <SpanInspector repository={repository} projectId={route.projectId} runId={route.runId} span={span} path={path} ui={ui} patch={patch} dispatch={dispatch} backLabel={investigation?.open && !panelShown ? 'Back to investigation' : single ? 'Back to execution' : null} close={close} jump={jump} inspectorRef={inspectorRef} idPrefix={idPrefix}/>}
+    {panelShown && !single && <SplitDivider value={layout.investigation} min={INSPECTOR_MIN_WIDTH} max={layout.max.investigation} onChange={setInvestigationWidth} onReset={() => setInvestigationWidth(null)} label="Resize investigation panel" controls={`${idPrefix}investigation-panel`}/>}
     {investigation?.open && investigation.render({ hidden: !panelShown, openSpan: jump })}
   </div>
 }

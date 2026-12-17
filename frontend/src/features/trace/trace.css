@@ -10,7 +10,7 @@
 /* Trace header: one flat row of identity, then the recorded facts. */
 .trace-heading { flex-shrink: 0; padding: var(--space-6) var(--space-6) var(--space-3); }
 .trace-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.trace-title h1 { min-width: 0; overflow: hidden; font-size: var(--text-xl); line-height: var(--leading); letter-spacing: -.2px; white-space: nowrap; text-overflow: ellipsis; }
+.trace-title :is(h1, h2, h3) { min-width: 0; overflow: hidden; font-size: var(--text-xl); line-height: var(--leading); letter-spacing: -.2px; white-space: nowrap; text-overflow: ellipsis; }
 .trace-title-icon { display: inline-flex; flex: none; color: var(--type-agent); }
 .trace-app-header .trace-title { margin-top: var(--space-2); }
 .trace-run-actions { display: flex; align-items: center; gap: var(--space-3); }
@@ -237,7 +237,7 @@
   .trace-heading .trace-run-actions { margin-left: 0; width: 100%; }
   .trace-workbench { min-height: 400px; }
   .trace-heading { padding: var(--space-3) var(--space-3) var(--space-2); }
-  .trace-title h1 { white-space: normal; overflow-wrap: anywhere; }
+  .trace-title :is(h1, h2, h3) { white-space: normal; overflow-wrap: anywhere; }
   .trace-page { overflow: auto; }
   .trace-app-header .trace-copy { font-size: var(--text-xs); }
   .trace-group-row span { display: none; }

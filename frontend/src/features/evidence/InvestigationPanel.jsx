@@ -164,13 +164,13 @@ function Body({ investigation, tree, repository, spanName, openSpan }) {
 // The right-hand Investigation panel of a trace. `openSpan(id, cite)` selects a span in the tree and
 // opens the inspector; `cite` ({ field, key, eventIndex, quote }) also shows and highlights the cited place.
 // `focusKey` changes whenever the panel is opened on purpose, which moves focus into it.
-export default function InvestigationPanel({ investigation, repository, labels, tree, openSpan, close, hidden = false, focusKey = 0 }) {
+export default function InvestigationPanel({ investigation, repository, labels, tree, openSpan, close, hidden = false, focusKey = 0, idPrefix = '' }) {
   const { data, working, stalled, busy, connected, investigate, requestError } = investigation
   const panel = useRef(null)
   useEffect(() => { if (focusKey) panel.current?.focus({ preventScroll: true }) }, [focusKey])
   const spanName = (id, fallback) => labels?.get(id) || fallback || `span ${id}`
   const rerun = connected && !working && !stalled && !busy && data?.state === 'Completed'
-  return <section id="investigation-panel" className="investigation-panel" role="region" aria-label="Investigation" tabIndex="-1" ref={panel} hidden={hidden}>
+  return <section id={`${idPrefix}investigation-panel`} className="investigation-panel" role="region" aria-label="Investigation" tabIndex="-1" ref={panel} hidden={hidden}>
     <header className="investigation-panel-head">
       <span className="investigation-panel-title">Investigation</span>
       {rerun && <button type="button" className="button small" onClick={investigate}>Run again</button>}

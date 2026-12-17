@@ -19,6 +19,10 @@ export function initialTraceState(search, cached) {
     ...(p.has('spanStatus') ? { status: p.get('spanStatus') } : {}),
   }
 }
+// An embedded workbench starts from `initial`, with nothing read from a URL or an earlier visit.
+export function embeddedTraceState({ span = null, view, inspectorOpen = true } = {}) {
+  return { ...initialTraceState('', { view: view === 'timeline' ? 'timeline' : 'tree' }), selected: span, active: span, open: !!span && inspectorOpen, anchor: span ? { id: span, offset: 0 } : null }
+}
 // A failed run opened without span= starts on its first error (earliest ERROR span
 // with no ERROR children). An explicit span= and a remembered selection always win.
 export function autoSelectedSpan(search, cached, run) {
