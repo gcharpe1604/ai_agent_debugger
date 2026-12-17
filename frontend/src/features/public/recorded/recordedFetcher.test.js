@@ -26,6 +26,16 @@ describe('recorded fetcher', () => {
     expect(await json(fetcher(`${ATTEMPT}/steps`))).toEqual(recording.steps)
   })
 
+  it('starts with the finished investigation when asked to, and can still run it again', async () => {
+    const fetcher = createRecordedFetcher(recording, { investigated: true })
+    expect(await json(fetcher(`${RUN}/investigations/latest`))).toEqual(recording.latest)
+    expect(await json(fetcher(ATTEMPT))).toEqual(recording.latest)
+    expect(await json(fetcher(`${ATTEMPT}/steps`))).toEqual(recording.steps)
+    await fetcher(`${RUN}/investigations`, { method: 'POST' })
+    expect((await json(fetcher(ATTEMPT))).status).toBe('running')
+    expect((await json(fetcher(ATTEMPT))).status).toBe('completed')
+  })
+
   it('runs again on a second request, and each instance has its own state', async () => {
     const one = createRecordedFetcher(recording), two = createRecordedFetcher(recording)
     for (let round = 0; round < 2; round++) {

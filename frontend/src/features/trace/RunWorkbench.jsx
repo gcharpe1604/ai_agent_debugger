@@ -18,9 +18,12 @@ import './trace.css'
 // `embedded` puts the workbench inside another page. It then never touches the URL, `cache` or the
 // session's pane widths, and moves focus only after an action of the user inside it. `initial`
 // ({ span, view, inspectorOpen, panelOpen }) is its starting state; `route.search` is not read.
+// `demo` sets the state from outside, also later: a new object replaces what is shown (see demoTraceState),
+// without moving focus, scrolling the page or changing the URL. What the user does after that stays until
+// the next new object. `onSelect` is told the selected span ID (or null) whenever it changes.
 export default function RunWorkbench({
   trace, route, repository, investigationRepository, cache, loadMore, receivedOnly = false, investigable = true,
-  headingAction, headingLevel = 1, embedded = false, initial, pollMs, children,
+  headingAction, headingLevel = 1, embedded = false, initial, demo, onSelect, pollMs, children,
 }) {
   const { data, busy, error, retry } = trace
   const instance = useId()
@@ -29,6 +32,9 @@ export default function RunWorkbench({
   const investigation = useInvestigation(investigationRepository, route.projectId, route.runId, { enabled: investigable, pollMs })
   // `revision` counts the openings: the trace shows the panel in front of an inspector opened before it.
   const [panel, setPanel] = useState(() => ({ open: investigable && !!(embedded ? initial?.panelOpen : cache.get(`${route.projectId}/${route.runId}`)?.investigation), revision: 0 }))
+  const [shownDemo, setShownDemo] = useState(null)
+  // Revision 0: the panel takes focus only for an opening the user made.
+  if (embedded && demo && demo !== shownDemo) { setShownDemo(demo); setPanel({ open: investigable && !!demo.panelOpen, revision: 0 }) }
   const openPanel = () => setPanel(previous => ({ open: true, revision: previous.revision + 1 }))
   const panelButton = useRef(null)
   const closePanel = () => { setPanel(previous => ({ ...previous, open: false })); panelButton.current?.focus({ preventScroll: true }) }
@@ -53,7 +59,7 @@ export default function RunWorkbench({
         {stats && <TraceFacts run={data.run} stats={stats} spansNote={receivedOnly ? `${data.spans.length.toLocaleString('en')} ${data.spans.length === 1 ? 'span' : 'spans'} received · completeness unknown` : `Capture ${data.run.completeness}${data.run.investigation ? ` · Investigation ${data.run.investigation}` : ''}`}/>}
       </header>
       {data.quality && <div className="trace-quality"><Icon name="error"/>{data.quality}</div>}
-      <TraceWorkspace data={data} route={route} repository={repository} cache={cache} busy={busy} error={error} retryRead={retry} loadMore={loadMore} receivedOnly={receivedOnly} embedded={embedded} initial={initial} idPrefix={idPrefix} investigation={investigable ? {
+      <TraceWorkspace data={data} route={route} repository={repository} cache={cache} busy={busy} error={error} retryRead={retry} loadMore={loadMore} receivedOnly={receivedOnly} embedded={embedded} initial={initial} demo={demo} onSelect={onSelect} idPrefix={idPrefix} investigation={investigable ? {
         ...panel, close: closePanel, badges,
         render: pane => <InvestigationPanel {...pane} investigation={investigation} repository={investigationRepository} labels={labels} tree={tree} close={closePanel} focusKey={panel.revision} idPrefix={idPrefix}/>,
       } : undefined}/>

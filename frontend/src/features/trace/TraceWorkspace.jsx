@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { parseRoute } from '../../app/routes.jsx'
 import { useSessionValue } from '../../app/sessionMemory.js'
 import { ROW_HEIGHT, ancestors, buildIndex, restoreAnchor, visibleTree, knownCount, operationLabel } from './treeModel.js'
-import { autoSelectedSpan, embeddedTraceState, initialTraceState, traceReducer } from './traceState.js'
+import { autoSelectedSpan, demoTraceState, embeddedTraceState, initialTraceState, traceReducer } from './traceState.js'
 import { useElementSize } from './useElementSize.js'
 import ExecutionTree from './ExecutionTree.jsx'
 import TraceToolbar from './TraceToolbar.jsx'
@@ -24,8 +24,8 @@ const columnLabels = { name: 'Name', id: 'Span ID', start: 'Start', type: 'Type'
 // minimum widths do not fit, the inspector replaces the tree (single pane).
 // `investigation` ({ open, revision, close, badges, render }) adds the investigation panel as a
 // further pane on the right; where only one side pane fits, the one opened last is shown.
-// `embedded`, `initial` and `idPrefix`: see RunWorkbench.
-export default function TraceWorkspace({ data, route, repository, cache, loadMore, busy, error, retryRead, receivedOnly = false, investigation, embedded = false, initial, idPrefix = '' }) {
+// `embedded`, `initial`, `demo`, `onSelect` and `idPrefix`: see RunWorkbench.
+export default function TraceWorkspace({ data, route, repository, cache, loadMore, busy, error, retryRead, receivedOnly = false, investigation, embedded = false, initial, demo, onSelect, idPrefix = '' }) {
   const scope = `${route.projectId}/${route.runId}`
   const [widthPreference, setWidthPreference] = useSessionValue(embedded ? null : 'trace.inspector.width', null)
   const [investigationWidth, setInvestigationWidth] = useSessionValue(embedded ? null : 'trace.investigation.width', null)
@@ -46,6 +46,8 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
     return state
   })
   const patch = useCallback(value => dispatch({ type: 'patch', value }), [dispatch])
+  const [shownDemo, setShownDemo] = useState(null)
+  if (embedded && demo && demo !== shownDemo) { setShownDemo(demo); patch(demoTraceState(demo, index.byId.get(demo.span), investigation?.revision)) }
   const root = useRef(null), treeRef = useRef(null), inspectorRef = useRef(null)
   const returnFocus = useRef(false)
   const openingSeen = useRef(undefined)
@@ -70,6 +72,7 @@ export default function TraceWorkspace({ data, route, repository, cache, loadMor
   const selectionHidden = !!span && (selectedPosition < 0 || selectedPosition * ROW_HEIGHT < top || (selectedPosition + 1) * ROW_HEIGHT > top + explorerSize.height)
   const timeWindow = ui.timeWindow ? normalizeWindow(ui.timeWindow, timing.navigationExtent) : { start: timing.extent.start, end: timing.extent.end }
   useEffect(() => { if (!embedded) cache.set(scope, { ...ui, cite: null, limit: data.spans.length, investigation: !!investigation?.open }) }, [embedded, cache, scope, ui, data.spans.length, investigation?.open])
+  useEffect(() => { onSelect?.(ui.selected || null) }, [onSelect, ui.selected])
   const writeUrl = useCallback(values => {
     if (embedded) return
     // Several controls may update during one click (for example restore + dismiss).
