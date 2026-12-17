@@ -3,10 +3,19 @@ import Icon from '../../components/Icon.jsx'
 import { useCopy, watchOnScreen } from './hooks.js'
 import { REPO_URL, SDK_INSTALL } from './site.js'
 
-// Fades in when it first comes on screen.
-export function Reveal({ as: Tag = 'div', className = '', delay = 0, ...props }) {
+// A fifth of it on screen is enough. An element taller than the screen may never show a fifth of itself, so
+// for that one any part will do.
+const enough = (seen, entry) => seen && (!entry || entry.intersectionRatio >= .2 || entry.boundingClientRect.height > window.innerHeight)
+
+// Fades in when it first comes on screen. `onLoad`: fades in at once, wherever it is.
+export function Reveal({ as: Tag = 'div', className = '', delay = 0, onLoad = false, ...props }) {
   const ref = useRef(null), [shown, setShown] = useState(false)
-  useEffect(() => shown ? undefined : watchOnScreen(ref.current, seen => { if (seen) setShown(true) }, { threshold: .2 }), [shown])
+  useEffect(() => {
+    if (shown) return
+    if (!onLoad) return watchOnScreen(ref.current, (seen, entry) => { if (enough(seen, entry)) setShown(true) }, { threshold: [0, .2] })
+    const frame = requestAnimationFrame(() => setShown(true))
+    return () => cancelAnimationFrame(frame)
+  }, [shown, onLoad])
   return <Tag ref={ref} className={`lp-reveal ${shown ? 'is-in ' : ''}${className}`} style={delay ? { transitionDelay: `${delay}s` } : undefined} {...props}/>
 }
 

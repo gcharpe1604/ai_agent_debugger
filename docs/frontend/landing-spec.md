@@ -28,7 +28,7 @@ Design: v23, approved 2026-12-17 (user decision; it replaces the Direction C pag
 
 **Footer.** One line: wordmark, Docs, GitHub, PyPI, licence, copyright. The docs site keeps its own column footer.
 
-**Theme.** The document is dark while the page is mounted, so popovers match. The saved preference is never written and comes back on leaving (`useFixedTheme`). A light section sets `data-theme="light"` with its own `color` and `background`.
+**Theme.** The document is dark while the page is mounted, so popovers match. The saved preference is never written and comes back on leaving (`useFixedTheme`). Before the first paint an inline script in `frontend/index.html` sets the same theme; its two colours must equal `--color-bg` in `tokens.css` (tested). A light section sets `data-theme="light"` with its own `color` and `background`.
 
 **Links inside the page** scroll and move focus without changing `location.hash` (`inPage.js`): the app uses hash routes.
 

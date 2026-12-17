@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-// Calls back with whether the element is on screen. Where the browser cannot tell, it counts as on screen.
+// Calls back with whether the element is on screen, and the observer's entry. Where the browser cannot
+// tell, it counts as on screen and there is no entry.
 export function watchOnScreen(element, callback, options) {
   if (typeof IntersectionObserver === 'undefined') { callback(true); return () => {} }
-  const observer = new IntersectionObserver(entries => callback(entries.at(-1).isIntersecting), options)
+  const observer = new IntersectionObserver(entries => callback(entries.at(-1).isIntersecting, entries.at(-1)), options)
   observer.observe(element)
   return () => observer.disconnect()
 }

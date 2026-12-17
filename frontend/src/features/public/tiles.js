@@ -13,7 +13,7 @@ export const DURATION = [6500, 6500, 6500, 7500]
 // What a workbench shows: its `demo` state, and how many spans have arrived (undefined: all).
 const PROOF = { span: REPLY_SPAN, panelOpen: true, cite: { field: 'output_payload', key: null, eventIndex: null, quote: APPROVED } }
 const FINAL = [{ demo: {} }, { demo: { span: REFUND_SPAN, format: 'Raw' } }, { demo: { span: REFUND_SPAN, panelOpen: true } }, { demo: PROOF }]
-const START = [{ demo: {}, arrived: 0 }, { demo: {} }, { demo: { span: REFUND_SPAN } }, { demo: { span: REFUND_SPAN, panelOpen: true } }]
+const START = [{ demo: {}, arrived: 1 }, { demo: {} }, { demo: { span: REFUND_SPAN } }, { demo: { span: REFUND_SPAN, panelOpen: true } }]
 // A new object each time: that is what makes the workbench take the state over.
 const fresh = ({ demo, ...rest }) => ({ ...rest, demo: { ...demo } })
 export const finalState = tile => fresh(FINAL[tile])
@@ -22,7 +22,7 @@ export const startState = tile => fresh(START[tile])
 // The cursor glides to a target, presses, and the state changes. The cursor is a drawing: nothing is clicked.
 const press = (at, target, demo) => [{ at, point: target }, { at: at + 500, press: target }, { at: at + 620, release: target, state: { demo } }]
 const SCRIPTS = [
-  SPANS.map((span, index) => ({ at: 250 + index * 400, state: { arrived: index + 1 } })),
+  SPANS.slice(1).map((span, index) => ({ at: 650 + index * 400, state: { arrived: index + 2 } })),  // the first span is there from the start
   [...press(300, 'refund', { span: REFUND_SPAN }), ...press(3400, 'raw', { span: REFUND_SPAN, format: 'Raw' })],
   press(300, 'investigate', { span: REFUND_SPAN, panelOpen: true }),
   [...press(300, 'proof', PROOF), ...press(4400, 'back', { span: REPLY_SPAN, panelOpen: true })],

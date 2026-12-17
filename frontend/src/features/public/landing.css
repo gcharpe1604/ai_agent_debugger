@@ -49,6 +49,7 @@
 
 .lp-reveal { opacity: 0; transform: translateY(16px); transition: opacity .9s var(--lp-ease), transform .9s var(--lp-ease); }
 .lp-reveal.is-in { opacity: 1; transform: none; }
+.lp-window { transition-duration: .6s; }  /* fully there within 2 s of load, also in a browser that just started */
 
 .lp-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border: 1px solid var(--color-border-strong); border-radius: var(--lp-radius); background: transparent; color: var(--color-text); font: 500 14px/1 var(--font-sans); letter-spacing: -.006em; white-space: nowrap; cursor: pointer; transition: background .15s, border-color .15s; }
 .lp-button:hover { background: var(--color-hover); text-decoration: none; }
@@ -101,7 +102,8 @@
 @media (max-width: 759px) { .lp-stage { margin-top: 128px; } }
 @media (min-width: 760px) and (min-height: 760px) and (max-height: 879px) { .lp-hero { padding-top: 56px; } .lp-stage { margin-top: 136px; } }
 @media (max-height: 759px) { .lp-hero { padding-top: 48px; } .lp-h1 { font-size: clamp(44px, 9vw, 72px); } }
-@media (min-width: 760px) and (max-height: 759px) { .lp-hero { padding-top: 32px; } .lp-stage { margin-top: 112px; } }
+/* Leaves room for the run's name and facts on a 680 px tall screen. */
+@media (min-width: 760px) and (max-height: 759px) { .lp-hero { padding-top: 24px; } .lp-stage { margin-top: 104px; } }
 @media (max-width: 420px) { .lp-chip { gap: 8px; padding-left: 10px; font-size: 12px; } .lp-chip-copy { min-width: 0; } }
 @media (max-width: 340px) { .public-site { --lp-gutter: 16px; } .lp-chip { gap: 6px; padding: 0 6px 0 8px; font-size: 11px; } .lp-chip-copy { padding-left: 6px; } }
 

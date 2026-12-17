@@ -6,6 +6,7 @@ import { createApiAdapters } from '../../data/apiRepository.js'
 import { expireSession, parseRoute } from '../../app/routes.jsx'
 import { DOCS_PAGES } from './docsPages.js'
 import PublicSite from './PublicSite.jsx'
+import { Reveal } from './parts.jsx'
 import { PYPI_URL, REPO_URL, SDK_INSTALL, SETUP_INSTALL, agentSnippet, envSnippet } from './site.js'
 import { BEATS } from './scrub.js'
 import { DURATION, TILES } from './tiles.js'
@@ -254,6 +255,40 @@ describe('public routes', () => {
   })
 })
 
+describe('fading in', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  // A browser that reports each element once, with this much of it on screen.
+  function partlyVisible(ratio, height) {
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback) { this.callback = callback }
+      observe(target) { queueMicrotask(() => this.callback([{ target, isIntersecting: true, intersectionRatio: ratio, boundingClientRect: { height } }])) }
+      disconnect() {}
+    })
+  }
+  const shown = async () => {
+    render(<Reveal data-testid="block"/>)
+    await act(async () => { await Promise.resolve() })
+    return screen.getByTestId('block').classList.contains('is-in')
+  }
+
+  it('shows the hero workbench on load, with less than a fifth of it on screen', async () => {
+    partlyVisible(.14, 704)
+    render(<PublicSite dashboard="#/projects/default"/>)
+    const hero = document.querySelector('.lp-window')
+    expect(hero.classList.contains('is-in')).toBe(false)
+    await waitFor(() => expect(hero.classList.contains('is-in')).toBe(true))
+    expect(document.querySelector('.lp-proof').classList.contains('is-in')).toBe(false)
+  })
+  it('waits for a fifth of an element that fits the screen', async () => {
+    partlyVisible(.14, window.innerHeight - 1)
+    expect(await shown()).toBe(false)
+  })
+  it('shows an element taller than the screen as soon as any of it is there', async () => {
+    partlyVisible(.01, window.innerHeight * 12)
+    expect(await shown()).toBe(true)
+  })
+})
+
 describe('landing page motion', () => {
   // A wide screen with a mouse: the workflow tiles play.
   const desktop = () => window.matchMedia.mockImplementation(query => ({ matches: /min-width|hover/.test(query), addEventListener() {}, removeEventListener() {} }))
@@ -280,6 +315,7 @@ describe('landing page motion', () => {
       await pass(200)
       seen.add(step())
       expect(document.activeElement).toBe(document.body)
+      expect(screen.queryByText('No matching loaded spans')).toBeNull()
     }
     document.removeEventListener('focusin', focused)
     expect([...seen]).toEqual(TILES.map(tile => tile.tab))

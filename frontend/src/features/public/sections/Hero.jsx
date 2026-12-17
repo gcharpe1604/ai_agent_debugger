@@ -21,7 +21,7 @@ export default function Hero({ cta }) {
       <Reveal className="lp-actions" delay={.18}>{cta}<InstallChip/></Reveal>
     </div>
     <div ref={stage} className="lp-stage">
-      <Reveal className={`lp-window${tried ? '' : ' is-inviting'}`} delay={.3} onClickCapture={watchClick}>
+      <Reveal onLoad className={`lp-window${tried ? '' : ' is-inviting'}`} delay={.1} onClickCapture={watchClick}>
         <WorkbenchFrame initial={START} onSelect={setSelected} headingAction={tried ? null : <span className="lp-try">Try it → Investigate</span>}/>
       </Reveal>
       <div className="lp-stage-caption lp-caption"><span>{PROVENANCE}</span><span>{captions.get(selected)}</span></div>

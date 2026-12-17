@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import page from '../../../index.html?raw'
+import { readFileSync } from 'node:fs'
 import recording from './recorded/refund-run.json'
 import { nextLine } from './diagram.js'
 import { wirePath } from './proofRuns.js'
@@ -107,10 +109,13 @@ describe('workflow demos', () => {
       const steps = stepsBetween(tile, -1, DURATION[tile]), states = steps.flatMap(step => step.state || [])
       expect(steps.length).toBeGreaterThan(0)
       expect(startState(tile)).not.toEqual(finalState(tile))
-      if (tile === 0) expect(states.map(state => state.arrived)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+      if (tile === 0) expect(states.map(state => state.arrived)).toEqual([2, 3, 4, 5, 6, 7, 8])
       if (tile === 1 || tile === 2) expect(states.at(-1)).toEqual(finalState(tile))
       if (tile === 3) expect(states[0]).toEqual(finalState(tile))
     })
+  })
+  it('starts the first tile with a span, so the tree is never empty', () => {
+    expect(startState(0).arrived).toBeGreaterThanOrEqual(1)
   })
   it('never shares a state object, since a new one is what sets the workbench', () => {
     expect(finalState(1).demo).not.toBe(finalState(1).demo)
@@ -135,6 +140,41 @@ describe('architecture', () => {
   it('sends every third inserted span on to a reader, by turns', () => {
     expect([1, 2, 3, 4, 5, 6].map(count => nextLine('insert', count))).toEqual([null, null, 'investigate', null, null, 'query'])
     expect(nextLine('publish', 0)).toBeNull()
+  })
+})
+
+describe('the theme before the first paint (index.html)', () => {
+  const KEY = 'agent-debugger.frontend.v1.theme'
+  const script = page.match(/<script id="first-theme">([\s\S]*?)<\/script>/)[1]
+  // Runs the inline script for one address. Its storage can only be read.
+  function firstTheme(address, { saved = null, systemDark = false, storage = { getItem: key => key === KEY ? saved : null } } = {}) {
+    const root = { dataset: {}, style: {} }
+    new Function('location', 'localStorage', 'matchMedia', 'document', script)(new URL(address, 'https://example.com'), storage, () => ({ matches: systemDark }), { documentElement: root })
+    expect(root.style.colorScheme).toBe(root.dataset.theme)
+    return root.dataset.theme
+  }
+  it('is dark on the landing page, whatever is saved', () => {
+    for (const address of ['/', '/#', '/#/', '/?source=durable', '/#/?from=mail']) expect(firstTheme(address, { saved: 'light' })).toBe('dark')
+  })
+  it('is the saved theme everywhere else', () => {
+    for (const address of ['/#/projects/default', '/#/account/login', '/?source=local', '/?source=local#/projects/local']) {
+      expect(firstTheme(address, { saved: 'light', systemDark: true })).toBe('light')
+      expect(firstTheme(address, { saved: 'dark' })).toBe('dark')
+    }
+  })
+  it('follows the system when nothing valid is saved or storage is blocked', () => {
+    const blocked = { getItem() { throw new Error('blocked') } }
+    for (const options of [{}, { saved: 'system' }, { saved: 'purple' }, { storage: blocked }]) {
+      expect(firstTheme('/#/projects/default', { ...options, systemDark: true })).toBe('dark')
+      expect(firstTheme('/#/projects/default', { ...options, systemDark: false })).toBe('light')
+    }
+  })
+  it('runs before anything is fetched, over the page colours of tokens.css', () => {
+    expect(page.indexOf('id="first-theme"')).toBeLessThan(page.search(/<link|<script type="module"/))
+    const tokens = readFileSync('src/styles/tokens.css', 'utf8')  // vitest blanks imported CSS
+    const [light, dark] = [...tokens.matchAll(/--color-bg: ([^;]+);/g)].map(match => match[1])
+    expect(page).toContain(`html { background: ${light}; }`)
+    expect(page).toContain(`html[data-theme="dark"] { background: ${dark}; }`)
   })
 })
 
