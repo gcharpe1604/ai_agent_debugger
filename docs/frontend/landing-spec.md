@@ -30,7 +30,9 @@ Design: v23, approved 2026-12-17 (user decision; it replaces the Direction C pag
 
 **Theme.** The document is dark while the page is mounted, so popovers match. The saved preference is never written and comes back on leaving (`useFixedTheme`). Before the first paint an inline script in `frontend/index.html` sets the same theme; its two colours must equal `--color-bg` in `tokens.css` (tested). A light section sets `data-theme="light"` with its own `color` and `background`.
 
-**Links inside the page** scroll and move focus without changing `location.hash` (`inPage.js`): the app uses hash routes.
+**Links inside the page** scroll and move focus without changing `location.hash` (`inPage.js`): the app uses hash routes. `/#quickstart` is the one exception as an address: opened directly or in a new tab it is the landing page at that section (`routes.jsx`, and the theme script in `index.html`).
+
+**Search and link previews.** One title and one description, the same in `index.html` (page, Open Graph, Twitter) and in `PublicSite.jsx` (tested). The build takes the canonical link, `og:url`, `robots.txt` and the sitemaps from `VITE_SITE_URL` (`frontend/scripts/site-files.mjs`). `frontend/public/og-image.jpg` (1200×630, under 200 kB) is a capture of the built page's hero at 940 px wide: the headline on one line above the unchanged workbench, with the other hero text, the header and the moving background hidden. Make a new one, and its alt text, when the hero changes.
 
 **Workbench.** It is the app's own `RunWorkbench` over recorded data, at its real size. Never scale it with CSS: it measures itself. Demos set its state through the `demo` prop and never click or focus. A visitor's click or key press stops the demo. Up to 420 px wide the page hides the duration bars and keeps the tab labels on one line inside the frame, because a frame is narrower than a phone.
 

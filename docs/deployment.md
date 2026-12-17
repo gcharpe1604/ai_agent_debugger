@@ -26,7 +26,7 @@ nano .env.prod
 In `.env.prod`:
 
 - `SITE_ADDRESS`: your domain, e.g. `debugger.example.com` (no `https://`).
-- `VITE_SITE_URL`: the same domain with `https://`, e.g. `https://debugger.example.com`. It is a build argument of the web image, so link previews (Open Graph) get an absolute `og:image` URL. Compose reads it only with `--env-file .env.prod`, which is why the commands below pass it; without it the image URL is root-relative and some previews show no image.
+- `VITE_SITE_URL`: the same domain with `https://`, e.g. `https://debugger.example.com`. It is a build argument of the web image, for the canonical link, the absolute `og:image` URL of link previews, and the sitemaps (`/sitemap.xml`, named in `/robots.txt`). Compose reads it only with `--env-file .env.prod`, which is why the commands below pass it; without it the image URL is root-relative (some previews show no image) and there is no canonical link and no sitemap.
 - Replace every `CHANGE_ME`. `POSTGRES_PASSWORD` must equal the password inside `DATABASE_URL`. Generate values with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
 - `ALLOW_SIGNUP=false` once your accounts exist (`scripts/create_user.py` still works).
 - Leave the Kafka and ClickHouse host names (`kafka:29092`, `clickhouse`) as they are.

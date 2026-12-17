@@ -6,6 +6,8 @@ export function parseRoute(hash) {
   const [path, search = ''] = (hash.replace(/^#/, '') || '/projects').split('?')
   // Public page: no session needed. `#/` is the landing page; the docs are a separate site at /docs/.
   if (path === '/') return { landing: true, projectId: null, runId: null, search, path }
+  // The landing page at its quickstart: the header link's address, opened directly or in a new tab.
+  if (path === 'quickstart') return { landing: true, section: path, projectId: null, runId: null, search, path }
   const account = /^\/account\/(login|register|session-expired|access-denied)$/.exec(path)
   if (account) return { account: account[1], projectId: null, runId: null, search, path }
   if (path === '/projects' || path === '/projects/new') return { projectsPage: path.endsWith('/new') ? 'new' : 'list', projectId: null, runId: null, search, path }
