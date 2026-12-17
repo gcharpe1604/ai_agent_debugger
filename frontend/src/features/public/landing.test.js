@@ -6,6 +6,7 @@ import { nextLine } from './diagram.js'
 import { wirePath } from './proofRuns.js'
 import { APPROVED, REFUND_SPAN, REPLY, REPLY_SPAN, REQUEST, SPANS, TOTAL, offsetText, spanCaption } from './refundRun.js'
 import { BEATS, LAST, bars, beatForKey, beatPosition, frameAt, positionAt } from './scrub.js'
+import { pageHtml, siteFiles } from '../../../scripts/site-files.mjs'
 import { HOME, fieldCells, fieldLabel, fieldLayout, playhead } from './signalField.js'
 import { dotAt, dotGrid, dotsNear } from './spanField.js'
 import { DURATION, TILES, finalState, startState, stepsBetween } from './tiles.js'
@@ -143,6 +144,24 @@ describe('architecture', () => {
   })
 })
 
+describe('what the build takes from VITE_SITE_URL', () => {
+  const URL = 'https://example.com'
+  it('has a canonical link and og:url only with an origin', () => {
+    expect(pageHtml(page, URL)).toContain('<link rel="canonical" href="https://example.com/" />')
+    expect(pageHtml(page, URL)).toContain('<meta property="og:url" content="https://example.com/" />')
+    expect(pageHtml(page, '')).not.toMatch(/rel="canonical"|property="og:url"/)
+    expect(pageHtml(page, '')).toContain('<meta property="og:image" content="/og-image.jpg" />')
+    for (const url of [URL, '']) expect(pageHtml(page, url)).not.toContain('__SITE_URL__')
+  })
+  it('writes robots.txt always, and sitemaps only with an origin', () => {
+    expect(siteFiles('')).toEqual({ 'robots.txt': 'User-agent: *\nAllow: /\nDisallow: /api/\n' })
+    const files = siteFiles(URL), urls = name => [...new DOMParser().parseFromString(files[name], 'application/xml').querySelectorAll('loc')].map(loc => loc.textContent)
+    expect(files['robots.txt']).toBe('User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: https://example.com/sitemap.xml\n')
+    expect(urls('sitemap.xml')).toEqual(['https://example.com/sitemap-landing.xml', 'https://example.com/docs/sitemap-0.xml'])
+    expect(urls('sitemap-landing.xml')).toEqual(['https://example.com/'])
+  })
+})
+
 describe('the theme before the first paint (index.html)', () => {
   const KEY = 'agent-debugger.frontend.v1.theme'
   const script = page.match(/<script id="first-theme">([\s\S]*?)<\/script>/)[1]
@@ -154,10 +173,10 @@ describe('the theme before the first paint (index.html)', () => {
     return root.dataset.theme
   }
   it('is dark on the landing page, whatever is saved', () => {
-    for (const address of ['/', '/#', '/#/', '/?source=durable', '/#/?from=mail']) expect(firstTheme(address, { saved: 'light' })).toBe('dark')
+    for (const address of ['/', '/#', '/#/', '/?source=durable', '/#/?from=mail', '/#quickstart', '/?source=local#quickstart']) expect(firstTheme(address, { saved: 'light' })).toBe('dark')
   })
   it('is the saved theme everywhere else', () => {
-    for (const address of ['/#/projects/default', '/#/account/login', '/?source=local', '/?source=local#/projects/local']) {
+    for (const address of ['/#/projects/default', '/#/account/login', '/#quickstarts', '/?source=local', '/?source=local#/projects/local']) {
       expect(firstTheme(address, { saved: 'light', systemDark: true })).toBe('light')
       expect(firstTheme(address, { saved: 'dark' })).toBe('dark')
     }

@@ -7,7 +7,7 @@
          --color-bg in src/styles/tokens.css, which has not arrived yet. -->
     <script id="first-theme">
       (function () {
-        var landing = /^(#\/?)?(\?|$)/.test(location.hash) && new URLSearchParams(location.search).get('source') !== 'local'
+        var landing = /^#quickstart(\?|$)/.test(location.hash) || (/^(#\/?)?(\?|$)/.test(location.hash) && new URLSearchParams(location.search).get('source') !== 'local')
         var theme = 'dark'
         if (!landing) {
           try { theme = localStorage.getItem('agent-debugger.frontend.v1.theme') } catch (error) { theme = null }
@@ -24,21 +24,24 @@
     <link rel="icon" type="image/svg+xml" href="/debugger.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#181818" />
-    <title>Agent Debugger</title>
-    <meta name="description" content="Trace AI-agent runs with OpenTelemetry and find the step that failed." />
-    <!-- Link previews. __SITE_URL__ is replaced at build time from VITE_SITE_URL (vite.config.js);
-         crawlers need an absolute og:image URL, so set it for deployed builds. -->
+    <title>Agent Debugger: trace and debug Python AI agents</title>
+    <meta name="description" content="Open-source tracing for Python AI agents. Record every model call, tool call and retry, then find out why a run failed, with the recorded data to prove it." />
+    <!-- Search and link previews. The build fills in the origin from VITE_SITE_URL (scripts/site-files.mjs) and
+         leaves out the canonical link and og:url without it. Crawlers need an absolute og:image URL, so set it
+         for deployed builds. -->
+    <link rel="canonical" href="__SITE_URL__/" />
+    <meta property="og:url" content="__SITE_URL__/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Agent Debugger" />
-    <meta property="og:title" content="Agent Debugger · Debug AI agents from the trace" />
-    <meta property="og:description" content="An OpenTelemetry SDK for Python agents and a trace view built for them: span tree, waterfall, span inspector." />
+    <meta property="og:title" content="Agent Debugger: trace and debug Python AI agents" />
+    <meta property="og:description" content="Open-source tracing for Python AI agents. Record every model call, tool call and retry, then find out why a run failed, with the recorded data to prove it." />
     <meta property="og:image" content="__SITE_URL__/og-image.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Trace view of a failed tool-task-agent run: the span tree with durations and the failed Order tool call with its error." />
+    <meta property="og:image:alt" content="Every step. On the record. Below it, the trace of a support agent’s run: the span tree with durations, and the failed issue_refund call with its error, upstream timeout: payments-gateway." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Agent Debugger · Debug AI agents from the trace" />
-    <meta name="twitter:description" content="An OpenTelemetry SDK for Python agents and a trace view built for them: span tree, waterfall, span inspector." />
+    <meta name="twitter:title" content="Agent Debugger: trace and debug Python AI agents" />
+    <meta name="twitter:description" content="Open-source tracing for Python AI agents. Record every model call, tool call and retry, then find out why a run failed, with the recorded data to prove it." />
     <meta name="twitter:image" content="__SITE_URL__/og-image.jpg" />
   </head>
   <body>

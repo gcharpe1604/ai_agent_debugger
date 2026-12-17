@@ -14,9 +14,11 @@ const newTab = <span className="sr-only"> (opens in a new tab)</span>
 
 // The public landing page. `signedIn` swaps Sign in / Get started for one link to the
 // dashboard; nothing here waits for the session check. The page is always dark.
-export default function PublicSite({ dashboard, signedIn }) {
+// `section`: the ID of the section the address asks for, if any.
+export default function PublicSite({ section, dashboard, signedIn }) {
   useFixedTheme('dark')
-  useEffect(() => { document.title = 'Agent Debugger · Debug AI agents from the trace' }, [])
+  useEffect(() => { document.title = 'Agent Debugger: trace and debug Python AI agents' }, [])
+  useEffect(() => { if (section) scrollToId(section, { behavior: 'instant' })?.focus({ preventScroll: true }) }, [section])
   const toTop = event => { event.preventDefault(); scrollToId('public-top') }
   return <div id="public-top" className="public-site">
     <a className="skip-link" href="#public-main" onClick={event => { event.preventDefault(); document.getElementById('public-main')?.focus() }}>Skip to content</a>

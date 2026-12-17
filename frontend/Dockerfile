@@ -6,7 +6,7 @@ WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
-# Absolute origin for the Open Graph image URL (vite.config.js); empty = root-relative.
+# Deployed origin for the canonical link, link previews and sitemaps (vite.config.js); empty = none of them absolute, no sitemaps.
 ARG VITE_SITE_URL=
 ENV VITE_SITE_URL=$VITE_SITE_URL
 RUN npm run build

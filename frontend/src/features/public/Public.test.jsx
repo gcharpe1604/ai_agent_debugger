@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import page from '../../../index.html?raw'
 import App from '../../app/App.jsx'
 import FixtureApp from '../../test/FixtureApp.jsx'
 import { createApiAdapters } from '../../data/apiRepository.js'
@@ -15,8 +16,8 @@ const ADA = { id: '6f1c0d52-0000-4000-8000-000000000001', name: 'Ada Lovelace', 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
 
 // The durable backend, reduced to the session check: a public page must not read anything else.
-function start(path, { signedIn = false } = {}) {
-  window.history.replaceState(null, '', '/#' + path)
+function start(path, { signedIn = false, hash = '#' + path } = {}) {
+  window.history.replaceState(null, '', '/' + hash)
   const fetcher = vi.fn(async (url, init = {}) => {
     if ((init.method || 'GET') === 'GET' && url === '/api/v1/auth/me') return signedIn ? json(200, ADA) : json(401, { detail: 'Not authenticated' })
     throw new Error(`unexpected request ${url}`)
@@ -48,6 +49,8 @@ describe('public routes', () => {
     expect(parseRoute('')).toMatchObject({ path: '/projects', projectsPage: 'list' })
     expect(parseRoute('').landing).toBeUndefined()
     expect(parseRoute('#/docs').landing).toBeUndefined()
+    expect(parseRoute('#quickstart')).toMatchObject({ landing: true, section: 'quickstart', projectId: null })
+    expect(parseRoute('#/quickstart').landing).toBeUndefined()
     expect(parseRoute('#/docs').docs).toBeUndefined()
   })
 
@@ -74,6 +77,30 @@ describe('public routes', () => {
     const main = within(screen.getByRole('main'))
     expect(main.getAllByRole('link', { name: 'Open dashboard' })).toHaveLength(2)
     expect(screen.queryByRole('link', { name: 'Get started' })).toBeNull()
+  })
+
+  it('has one title and one description, in index.html and once rendered', async () => {
+    const head = new DOMParser().parseFromString(page, 'text/html'), content = name => head.querySelector(`meta[name="${name}"], meta[property="${name}"]`).content
+    start('/')
+    await screen.findByRole('heading', { level: 1 })
+    expect(document.title).toBe('Agent Debugger: trace and debug Python AI agents')
+    expect([head.title, content('og:title'), content('twitter:title')]).toEqual(Array(3).fill(document.title))
+    expect([content('og:description'), content('twitter:description')]).toEqual(Array(2).fill(content('description')))
+  })
+
+  it('opens at the quickstart from /#quickstart, signed out or in, and keeps the address', async () => {
+    for (const signedIn of [false, true]) {
+      const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+      const fetcher = start('/', { signedIn, hash: '#quickstart' })
+      await screen.findByRole('heading', { level: 1, name: HERO })
+      await settled(fetcher)
+      expect(scrolled.mock.contexts.map(element => element.id)).toEqual(['quickstart'])
+      expect(scrolled).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
+      expect(document.activeElement.id).toBe('quickstart')
+      expect(window.location.hash).toBe('#quickstart')
+      scrolled.mockRestore()
+      cleanup()
+    }
   })
 
   it('has one h1 and the sections in order', async () => {
@@ -127,6 +154,17 @@ describe('public routes', () => {
     expect(scrolled.mock.contexts.map(element => element.id)).toEqual(['quickstart', 'public-top'])
     expect(window.location.hash).toBe('#/')
     expect(window.history.length).toBe(length)
+  })
+
+  it('leaves a click for a new tab or window to the browser', async () => {
+    start('/')
+    const link = (await findHeader()).getByRole('link', { name: 'Quickstart' }), scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+    let left
+    const last = event => { left = !event.defaultPrevented; event.preventDefault() }  // jsdom would follow the link
+    window.addEventListener('click', last)
+    for (const key of ['ctrlKey', 'metaKey', 'shiftKey']) { left = false; fireEvent.click(link, { [key]: true }); expect(left).toBe(true) }
+    window.removeEventListener('click', last)
+    expect(scrolled).not.toHaveBeenCalled()
   })
 
   it('is always dark, leaves the saved theme alone and restores it on leaving', async () => {
