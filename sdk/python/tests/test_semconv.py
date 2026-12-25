@@ -232,6 +232,128 @@ def test_payloads_recorded_with_this_sdk_win_over_the_foreign_ones():
     assert (record["input_state"], record["input_payload"]) == ("disabled", "")
 
 
+# --- JSON text inside a payload -------------------------------------------
+
+
+def tool_output(value, **options):
+    """(record, decoded output payload) of a tool span that returned `value`."""
+    record = encode({OI: "TOOL", "output.value": json.dumps(value)}, **options)
+    return record, json.loads(record["output_payload"])
+
+
+@pytest.mark.parametrize("levels", [1, 2, 3])
+@pytest.mark.parametrize("wrap, unwrap", [
+    (lambda text: {"data": {"content": text}}, lambda value: value["data"]["content"]),
+    (lambda text: ["first", [text]], lambda value: value[1][0]),
+])
+def test_secrets_in_nested_json_text_are_redacted(levels, wrap, unwrap):
+    text = {"user": "g", "token": "x-secret"}
+    for _ in range(levels - 1):
+        text = {"inner": json.dumps(text), "list": [json.dumps(text)]}
+    record, payload = tool_output(wrap(json.dumps(text)))
+    assert record["output_state"] == "redacted"
+    assert "x-secret" not in json.dumps(record)
+    value = unwrap(payload)
+    for _ in range(levels - 1):
+        value = json.loads(value)
+        assert value["list"] == [value["inner"]]
+        value = value["inner"]
+    assert type(value) is str
+    assert json.loads(value) == {"user": "g", "token": "[redacted]"}
+
+
+@pytest.mark.parametrize("value", [
+    {"type": "tool_result", "content": '{"token": "x-secret"}'},
+    {"tool_calls": [{"function": {"name": "f", "arguments": '{"password": "x-secret"}'}}]},
+    {"content": ' \n\t[{"a": 1}, {"api_key": "x-secret"}] '},
+    # The earlier value of a repeated name is in the text, not in the parsed object.
+    {"content": '{"a": {"token": "x-secret"}, "a": 1}'},
+    {"content": '{"token": "x-secret", "n": NaN, "big": 1e999}'},
+])
+def test_common_shapes_of_nested_json_are_redacted(value):
+    record, _ = tool_output(value)
+    assert record["output_state"] == "redacted"
+    assert "x-secret" not in json.dumps(record)
+
+
+def test_nested_json_in_a_list_attribute_and_in_a_json_string_is_redacted():
+    listed = encode({GEN: "retrieval", "gen_ai.retrieval.documents": [json.dumps({"c": '{"token": "x-secret"}'})]})
+    quoted = encode({OI: "TOOL", "output.value": json.dumps('{"token": "x-secret"}')})
+    for record in (listed, quoted):
+        assert record["output_state"] == "redacted"
+        assert "x-secret" not in json.dumps(record)
+
+
+def test_custom_secret_fields_apply_inside_nested_json():
+    value = {"content": json.dumps({"customer-ssn": "x-secret"})}
+    assert tool_output(value)[0]["output_state"] == "captured"
+    record, payload = tool_output(value, secret_fields=("customer_ssn",))
+    assert record["output_state"] == "redacted"
+    assert json.loads(payload["content"]) == {"customer-ssn": "[redacted]"}
+
+
+def test_nested_json_without_a_secret_is_unchanged():
+    clean = ' {"b":1.10,  "a": "\\u00e9 é", "a": [ ], "n": "{\\"k\\": 1}"}\n'
+    record, payload = tool_output({"clean": clean, "other": '{"token": "x"}'})
+    assert payload["clean"] == clean  # also beside a string that was redacted
+    record, payload = tool_output({"clean": clean})
+    assert (record["output_state"], payload) == ("captured", {"clean": clean})
+
+
+@pytest.mark.parametrize("text", [
+    "{'token': 'visible'}", '{"token": "visible"', "[INFO] token=visible", 'the token is {"token": "visible"}',
+])
+def test_nested_text_that_is_not_json_stays_as_it_is(text):
+    record, payload = tool_output({"content": text})
+    assert (record["output_state"], payload) == ("captured", {"content": text})
+
+
+def test_too_many_levels_of_nested_text_end_in_a_marker():
+    def levels(count):
+        value = {"token": "x-secret"}
+        for _ in range(count):
+            value = [json.dumps(value)]
+        return value
+
+    record, payload = tool_output(levels(semconv.MAX_TEXT_LEVELS), max_payload_bytes=131_072)
+    assert record["output_state"] == "redacted"
+    record, payload = tool_output(levels(semconv.MAX_TEXT_LEVELS + 1), max_payload_bytes=131_072)
+    assert record["output_state"] == "truncated"
+    for _ in range(semconv.MAX_TEXT_LEVELS):
+        payload = json.loads(payload[0])
+    assert payload == ["[truncated]"]
+    assert "x-secret" not in json.dumps(record)
+
+
+@pytest.mark.parametrize("depth", [semconv.MAX_TEXT_DEPTH + 1, 200_000])
+def test_nested_text_that_is_too_deep_becomes_a_marker(depth):
+    deep = "[" * depth + '{"token": "x-secret"}' + "]" * depth
+    record, payload = tool_output({"deep": deep, "ok": "kept"})
+    assert record["output_state"] == "truncated"
+    assert payload == {"deep": "[truncated]", "ok": "kept"}
+
+
+def test_the_work_limit_replaces_what_was_not_checked(monkeypatch):
+    first, second = '{"a": 1}', '{"token": "x-secret"}'
+    monkeypatch.setattr(semconv, "MAX_TEXT_CHARS", len(first) + len(second) - 1)
+    record, payload = tool_output({"first": first, "second": second, "plain": "text"})
+    assert record["output_state"] == "truncated"
+    assert payload == {"first": first, "second": "[truncated]", "plain": "text"}
+
+
+def test_a_secret_after_the_size_limit_does_not_hide_from_the_check():
+    # Cut first, this text would no longer be JSON, and `token` not a field.
+    text = json.dumps({"token": "x-secret", "rows": "r" * 50_000})
+    record, payload = tool_output({"content": text}, max_payload_bytes=1024)
+    assert record["output_state"] == "truncated"
+    assert payload["content"].startswith('{"token": "[redacted]", "rows": "rrr')
+    text = json.dumps({"rows": "r" * 50_000, "token": "x-secret"})
+    record, _ = tool_output({"content": text}, max_payload_bytes=1024)
+    assert record["output_state"] == "truncated"
+    assert record["attributes"]["debugger.output.redacted"] is True
+    assert "x-secret" not in json.dumps(record)
+
+
 # --- privacy --------------------------------------------------------------
 
 # Every OpenInference and gen_ai attribute that can hold content.

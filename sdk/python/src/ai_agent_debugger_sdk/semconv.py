@@ -101,6 +101,11 @@ EXCEPTION_KEYS = frozenset({"exception.type", "exception.message", "exception.es
 _MAX_TOKENS = 2**32 - 1  # the server's UInt32
 _TRACEBACK = "Traceback (most recent call last)"
 
+# Limits for JSON text nested inside a payload (_NestedJson), per payload.
+MAX_TEXT_LEVELS = 8  # JSON text inside JSON text inside ...
+MAX_TEXT_DEPTH = 64  # objects and lists around a value, summed over those levels
+MAX_TEXT_CHARS = 1_048_576  # characters parsed in total
+
 
 class MappedSpan(NamedTuple):
     operation_type: str
@@ -180,19 +185,21 @@ def _payload(source, kind, capture):
         return {f"{target}.disabled": True}
     if own:  # captured explicitly on this span
         return own
+    nested = _NestedJson(capture)
     try:
         if capture.is_secret(key):
             captured = serialize_capture({key: None}, capture)
         else:
-            captured = serialize_capture(_parse(source[key]), capture)
+            # On the whole value: serialize_capture may cut a string anywhere.
+            captured = serialize_capture(nested.clean(_parse(source[key])), capture)
     except Exception:
         # Includes RecursionError. Not captured as text: names inside it could
         # not be redacted.
         return {f"{target}.capture_error": True}
     return {
         target: captured.text,
-        f"{target}.redacted": captured.redacted,
-        f"{target}.truncated": captured.truncated,
+        f"{target}.redacted": captured.redacted or nested.redacted,
+        f"{target}.truncated": captured.truncated or nested.truncated,
         f"{target}.unsupported": captured.unsupported,
     }
 
@@ -205,9 +212,15 @@ def _parse(value):
     if text is None:
         return value
     try:
-        return json.loads(text, parse_int=_int, parse_float=_float, parse_constant=str)
+        return _loads(text)
     except ValueError:
         return text
+
+
+def _loads(text, pairs_hook=None):
+    return json.loads(
+        text, parse_int=_int, parse_float=_float, parse_constant=str, object_pairs_hook=pairs_hook
+    )
 
 
 # Numbers json.loads would refuse, or that JSON cannot hold, stay as text. An
@@ -219,3 +232,82 @@ def _int(digits):
 def _float(digits):
     number = float(digits)
     return number if math.isfinite(number) else digits
+
+
+class _NestedJson:
+    """Redacts by field name inside the JSON text that a parsed payload holds.
+
+    Tool results and tool-call arguments are often JSON inside a JSON string,
+    where serialize_capture sees one long string and no field names. A string
+    with nothing secret in it is returned as it is. One that cannot be checked
+    within the limits becomes a marker. Text that is not JSON is not searched.
+    """
+
+    def __init__(self, capture):
+        self.capture = capture
+        self.redacted = False
+        self.truncated = False
+        self.changes = 0
+        self.chars = MAX_TEXT_CHARS
+        self.secret = {}
+
+    def clean(self, value, depth=0, level=0):
+        """`value` with its JSON text checked; `level` is how many texts it is inside."""
+        if type(value) is str:
+            return self._text(value, depth, level) if value.lstrip()[:1] in ("{", "[") else value
+        if type(value) not in (dict, list):
+            return value
+        if level == 0:
+            if depth > self.capture.max_depth:
+                return value  # serialize_capture drops it
+        elif depth > MAX_TEXT_DEPTH:
+            raise RecursionError
+        if type(value) is list:
+            return [self.clean(item, depth + 1, level) for item in value]
+        return {
+            key: self._field(item, level) if self._is_secret(key) else self.clean(item, depth + 1, level)
+            for key, item in value.items()
+        }
+
+    def _field(self, item, level):
+        if level == 0:
+            return item  # serialize_capture redacts it
+        self.redacted = True
+        self.changes += 1
+        return "[redacted]"
+
+    def _text(self, text, depth, level):
+        before = self.changes
+        if level >= MAX_TEXT_LEVELS or len(text) > self.chars:
+            return self._marker()
+        self.chars -= len(text)
+        hidden = []
+
+        def pairs(items):
+            result = dict(items)
+            if len(result) != len(items):
+                # A repeated name: the text also holds the values dict() dropped.
+                hidden.extend(item for key, item in items if item is not result[key])
+            return result
+
+        try:
+            try:
+                value = _loads(text.strip(), pairs)
+            except ValueError:
+                return text  # not JSON
+            value = self.clean(value, depth + 1, level + 1)
+            for item in hidden:
+                self.clean(item, depth + 1, level + 1)
+            return text if self.changes == before else json.dumps(value, ensure_ascii=False)
+        except RecursionError:
+            return self._marker()
+
+    def _marker(self):
+        self.truncated = True
+        self.changes += 1
+        return "[truncated]"
+
+    def _is_secret(self, key):
+        if key not in self.secret:
+            self.secret[key] = self.capture.is_secret(key)
+        return self.secret[key]

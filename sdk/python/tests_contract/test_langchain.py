@@ -19,7 +19,8 @@ from ai_agent_debugger_sdk import CaptureConfig, durable
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
 from openinference.instrumentation.langchain import LangChainInstrumentor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
@@ -77,8 +78,23 @@ async def run_graph():
     return await graph.compile().ainvoke({"question": QUESTION, "notes": []})
 
 
-@pytest.fixture
-def ended(monkeypatch):
+@tool
+def open_session(user: str) -> dict:
+    """Open a session."""
+    return {"user": user, "token": SECRET}
+
+
+async def run_tool_node():
+    graph = StateGraph(MessagesState)
+    graph.add_node("tools", ToolNode([open_session]))
+    graph.add_edge(START, "tools")
+    graph.add_edge("tools", END)
+    call = AIMessage(content="", tool_calls=[{"name": "open_session", "args": {"user": "g"}, "id": "call-1"}])
+    return await graph.compile().ainvoke({"messages": [call]})
+
+
+def record(monkeypatch, work):
+    """The spans that the instrumentor ends while `work` runs, and its result."""
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
     sink = InMemorySpanExporter()
@@ -87,11 +103,18 @@ def ended(monkeypatch):
     instrumentor = LangChainInstrumentor()
     instrumentor.instrument(tracer_provider=provider)
     try:
-        assert sorted(asyncio.run(run_graph())["notes"]) == ["not found", ANSWER]
+        result = asyncio.run(work())
     finally:
         instrumentor.uninstrument()
         provider.shutdown()
-    return sink.get_finished_spans()
+    return sink.get_finished_spans(), result
+
+
+@pytest.fixture
+def ended(monkeypatch):
+    spans, result = record(monkeypatch, run_graph)
+    assert sorted(result["notes"]) == ["not found", ANSWER]
+    return spans
 
 
 def encode(ended, **capture_options):
@@ -143,3 +166,18 @@ def test_no_content_leaves_with_capture_off(ended):
     assert spans["FakeChatModel"]["input_tokens"] == 11
     assert spans["find_order"]["error_type"] == "LookupError"
     assert {span["input_state"] for span in spans.values()} == {"disabled"}
+
+
+def test_a_secret_in_a_tool_node_result_is_redacted_on_every_span(monkeypatch):
+    ended, result = record(monkeypatch, run_tool_node)
+    assert SECRET in result["messages"][-1].content
+    # The secret is in JSON text on the tool, node and root span.
+    holders = {span.name for span in ended if SECRET in span.attributes.get("output.value", "")}
+    assert holders == {"LangGraph", "tools", "open_session"}
+
+    body, spans = encode(ended)
+    assert SECRET.encode() not in body
+    assert set(spans) == holders
+    for span in spans.values():
+        assert span["output_state"] == "redacted"
+        assert "[redacted]" in span["output_payload"]

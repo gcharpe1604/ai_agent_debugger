@@ -226,6 +226,16 @@ attributes, and those of their events, are sent only if they are on the
 allowlist; the rest is dropped. A traceback in a status description or an
 exception message is cut off. Every other span is encoded as described above.
 
+In these payloads, redaction also reads JSON nested in text: a string that is
+itself a JSON object or array, such as a tool result or tool-call arguments,
+and JSON text inside that. A string with a secret field is replaced by its
+redacted JSON (state `redacted`); one without is sent unchanged. This happens
+before the payload is cut to `max_payload_bytes`. Text past the limits (8
+levels, 64 nested containers, 1,048,576 characters per payload) is sent as
+`"[truncated]"`, never unchecked. Other text is not searched: a Python `repr`
+such as `{'token': '...'}`, a sentence, JSON with text around it, or invalid
+JSON can still carry a secret.
+
 Delivery: `export` makes one attempt on the calling thread. HTTP 429, 502, 503
 and 504 are retried up to 3 times with exponential backoff (1 s, 2 s, 4 s) on
 the exporter's own daemon thread, then dropped. A 401, a 413, a 422, any other
