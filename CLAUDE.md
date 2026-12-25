@@ -58,13 +58,19 @@ npx vitest run -t "name of test"                            # single test
 python -m unittest tests/integration/test_telemetry.py
 ```
 
-If pytest can't use its default temp dir on Windows, add `--basetemp=.venv/test-temp`. `.github/workflows/ci.yml` is currently empty, so there is no CI gate.
+If pytest can't use its default temp dir on Windows, add `--basetemp=.venv/test-temp`. `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`: SDK tests (Python 3.10 and 3.12), backend + SDK integration and the backend unit tests against real PostgreSQL, ClickHouse and Kafka services, frontend lint/test/build, the docs-site build, and a build of both Docker images. `main` has no branch protection, so a red run does not block a merge.
 
 ## Architecture
 
-**Data flow (current, implemented):** agent CLI → `TraceSession.local(...)` (SDK, private OTel provider + BatchSpanProcessor) → `HttpSpanExporter` POSTs `local-1` JSON batches of *ended* spans → `POST /api/v1/local/traces` → `LocalMemoryRepository` (in-process memory) → `GET /api/v1/local/runs[/{trace_id}[/spans/{span_id}]]` → frontend `data/apiRepository.js` → UI. The UI reads on **Refresh**; there is no streaming.
+**Data flow, durable path (implemented, in production):** agent → `TraceSession(...)` with an endpoint ending in `/api/v1/traces` → `DurableSpanExporter` POSTs protocol `"1"` batches with a bearer API key → `POST /api/v1/traces` → Kafka `agentdbg.traces.v1` (202 only after every span is acknowledged) → `trace_writer` consumer → ClickHouse `telemetry.telemetry_spans` → `GET /api/v1/projects/default/runs…` (session cookie; tree rebuilt from parent IDs) → frontend `data/durableRepository.js` → UI. PostgreSQL holds accounts, API key hashes and investigation attempts. An investigation (`POST …/runs/{trace_id}/investigations`) reads the same trace.
 
-Key files along this path: SDK `transport.py`/`session.py`; backend `api/routes/{ingestion,runs}.py` and `traces/{schemas,repository,service}.py`; frontend `src/data/apiRepository.js`; each agent's `cli.py`.
+Key files along this path: SDK `durable.py`/`session.py`; backend `api/routes/{traces,durable_runs,investigations,auth}.py`, `ingest/`, `trace_writer/`, `traces/{reconstruction,read_store,read_views}.py`, `contracts/`, `investigator/`, `auth/`; frontend `src/data/{durableRepository,durableInvestigations}.js`.
+
+**Data flow, local profile (in memory, `?source=local`):** agent CLI → `TraceSession.local(...)` (SDK, private OTel provider + BatchSpanProcessor) → `HttpSpanExporter` POSTs `local-1` JSON batches of *ended* spans → `POST /api/v1/local/traces` → `LocalMemoryRepository` (in-process memory) → `GET /api/v1/local/runs[/{trace_id}[/spans/{span_id}]]` → frontend `data/apiRepository.js` → UI.
+
+On both paths the UI reads on **Refresh**; there is no streaming.
+
+Key files along the local path: SDK `transport.py`/`session.py`; backend `api/routes/{ingestion,runs}.py` and `traces/{schemas,repository,service}.py`; frontend `src/data/apiRepository.js`; each agent's `cli.py`.
 
 **The local profile is deliberately bounded and gated.** If you change it, preserve these invariants:
 - Ingestion returns 503 unless `AGENT_DEBUGGER_LOCAL_MODE=1`. It never silently falls back to unauthenticated production ingestion.
@@ -73,14 +79,16 @@ Key files along this path: SDK `transport.py`/`session.py`; backend `api/routes/
 - The export is metadata-only. No prompts, model outputs, credentials, headers or stack traces are exported.
 - Receipts must not claim Kafka/durable acceptance.
 
-**Target architecture (documented, mostly unimplemented):** FastAPI → Kafka → Trace Writer → ClickHouse for telemetry. PostgreSQL holds only control-plane, analysis and knowledge data. A single controlled LLM "investigator" with deterministic grounding replaces the older rule engine. See `docs/ARCHITECTURE_UPDATE_NOTES.md` (it supersedes parts of `HLD.md`/`LLD.md`), `docs/trace-protocol.md` (the SDK↔backend contract: one Run = one OTel trace, `trace_id` is the Run ID, arrival order is not execution order, partial traces are preserved) and `docs/analysis-engine.md`.
+**Architecture (implemented):** FastAPI → Kafka → Trace Writer → ClickHouse for telemetry. PostgreSQL holds only control-plane and analysis data; the knowledge base (pgvector) in the design docs is deferred and has no code. A single controlled LLM "investigator" with deterministic grounding (`investigator/`) replaces the older rule engine. See `docs/ARCHITECTURE_UPDATE_NOTES.md` (it supersedes parts of `HLD.md`/`LLD.md`), `docs/trace-protocol.md` (the SDK↔backend contract: one Run = one OTel trace, `trace_id` is the Run ID, arrival order is not execution order, partial traces are preserved) and `docs/analysis-engine.md`.
 
-Leftovers from the older design still exist in `backend/`: `db/` (SQLAlchemy/asyncpg, `config.py` reads `DATABASE_URL` from the root `.env`), `alembic.ini`/`migrations/`, `analysis/` (rule engine) and `api/routes/analysis.py`. The analysis route is **not registered** in `api/router.py`. PostgreSQL is reached through `compose.yaml` on host port 5433.
+Leftovers from the older design are empty (0-byte) files: backend `analysis/` (rule engine) and `api/routes/analysis.py`, which is **not registered** in `api/router.py`; frontend `src/api/{analysis,http,runs}.js`; SDK `context.py`, `errors.py`, `models.py` and `trace.py`.
 
-**SDK semantics worth knowing** (`sdk/python/README.md` has the full spec):
+`db/` (SQLAlchemy/asyncpg; `config.py` reads `DATABASE_URL` from the root `.env`) and `alembic.ini`/`migrations/` are in use: users and investigation tables, revisions `0001`–`0003`. The API container runs `alembic upgrade head` on start; locally run it yourself. PostgreSQL is reached through `compose.yaml` on host port 5433.
+
+**SDK semantics worth knowing** (`sdk/python/DEVELOPMENT.md` has the full spec; `README.md` is the PyPI page):
 - `Debugger` never replaces a global/host OTel provider. It reuses one if present, otherwise it creates a private console-exporting provider.
 - `run()` follows normal OTel parentage, so a nested run is a child span, not a new trace.
-- Capture accepts only exact built-in JSON-like types. It does not call `str()`/`repr()` on application objects, redacts secret field names recursively, and is bounded by bytes, depth and node count.
+- Capture accepts only exact built-in JSON-like types. It does not call `str()`/`repr()` on application objects (one exception: on the durable path `TraceSession` records `str(error)` of an escaping exception, unless `capture_errors=False`), redacts secret field names recursively, and is bounded by bytes, depth and node count.
 - Instrumentation is fail-open: capture errors are swallowed, and user exceptions propagate unchanged.
 - There is no global monkey patching. `TraceSession` wraps explicitly named methods on caller-owned instances.
 

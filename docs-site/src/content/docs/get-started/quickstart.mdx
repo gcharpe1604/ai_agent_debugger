@@ -60,6 +60,10 @@ From a new account to your first trace. You need Python 3.10 or newer.
 
    `TraceSession` opens one run. `instrument` wraps the methods you name on that one object; `operation` marks a block of your own code. [TraceSession](/docs/sdk/trace-session/) explains each part.
 
+   <Aside type="caution">
+   If a traced step raises, its exception message is stored with the run. That text can contain sensitive data, and redaction, which goes by field name, does not search inside it. `TraceSession("my-agent", capture=CaptureConfig(capture_errors=False))` turns it off; see [Exception messages](/docs/sdk/trace-session/#exception-messages).
+   </Aside>
+
 5. **Run it and open Tracing**
 
    When the session ends, the SDK flushes and prints one line to stderr:
@@ -105,6 +109,6 @@ The repository has four example agents in `examples/`: `tool_task_agent`, `rag_a
 |---|---|---|
 | No “Trace …” line | The session did nothing: `AGENT_DEBUGGER_ENDPOINT` is unset or empty. | Load your `.env` before creating `TraceSession`. |
 | “delivery failed” and a 401 warning | The API key is missing, wrong or was rotated. | Copy a fresh key from Settings → API key. |
-| “delivery failed” after retries | The server answered `503`: its buffer (Kafka) is unavailable. The SDK retried 3 times. | Check the server; see [Self-hosting](/docs/self-hosting/docker-compose/). |
-| “delivery failed” at once | A `413` (batch too large) or `422` (invalid span). Not retried. | See [Ingest](/docs/api/ingest/). |
+| “delivery failed” after retries | The server answered `503` (its buffer, Kafka, is unavailable), or a proxy in front of it answered `429`, `502` or `504`. The SDK retried 3 times. | Check the server; see [Self-hosting](/docs/self-hosting/docker-compose/). |
+| “delivery failed” at once | The server could not be reached, or it answered `413` (batch too large) or `422` (invalid span). Not retried. | Check the endpoint address; see [Ingest](/docs/api/ingest/). |
 | Exported, but not in Tracing | The trace writer has not stored it yet, or you are signed in to another account. | Refresh after a few seconds; check the account. |

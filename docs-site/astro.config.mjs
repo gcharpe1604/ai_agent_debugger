@@ -101,7 +101,7 @@ export default defineConfig({
         },
         {
           label: 'Product',
-          items: ['product/dashboard', 'product/tracing', 'product/trace-view', 'product/settings'],
+          items: ['product/dashboard', 'product/tracing', 'product/trace-view', 'product/investigation', 'product/settings'],
         },
         {
           label: 'API reference',

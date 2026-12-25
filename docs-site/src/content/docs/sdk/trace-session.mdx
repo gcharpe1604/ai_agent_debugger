@@ -3,6 +3,8 @@ title: TraceSession
 description: One run per session; wrap methods with instrument, mark your own code with operation.
 ---
 
+import { Aside } from '@astrojs/starlight/components'
+
 The SDK package is `ai_agent_debugger_sdk`. For most agents you need one class, `TraceSession`, and a few of its methods. [Instrument an LLM agent](/docs/get-started/instrument-an-agent/) uses all of them in one example.
 
 ## TraceSession: one run
@@ -48,7 +50,7 @@ By default a wrapped call records no arguments or results. To record them, give 
 - `input_fn(*args, **kwargs)` receives the call’s arguments and returns plain data to store.
 - `output_fn(result)` receives the return value.
 
-Return only built-in types: dict, list, tuple, str, int, float, bool, None. Anything else becomes `"[unsupported]"`, so convert model objects yourself (for example `result.model_dump()`). An extractor that raises is ignored. A call that raises records its input and error type, and no output.
+Return only built-in types: dict, list, tuple, str, int, float, bool, None. Anything else becomes `"[unsupported]"`, so convert model objects yourself (for example `result.model_dump()`). An extractor that raises is ignored. A call that raises records its input and the exception, and no output.
 
 ## operation: mark your own code
 
@@ -57,7 +59,24 @@ with tracing.operation("agent", "Planner.run", {"debugger.step": "plan"}):
     plan = planner.run(request)
 ```
 
-If an exception escapes the block, the span is marked `ERROR` with an exception event holding only the exception type, and the exception is re-raised unchanged. A failure you catch inside the block leaves the parent successful.
+If an exception escapes the block, the span is marked `ERROR`, the exception's type and message are recorded, and the exception is re-raised unchanged. A failure you catch inside the block leaves the parent successful.
+
+## Exception messages
+
+When a wrapped call or an `operation` block raises, the span stores the exception's type and its message, `str(error)`, cut to 4,096 characters. If the exception has no usable message, the text is `<Type> during <span name>`. Stack traces are never exported.
+
+<Aside type="caution">
+Exception text can contain sensitive data: a validation error may repeat the value it rejected, and an HTTP error may include a URL with a token. Redaction goes by field name and does not search inside text, so it does not remove this.
+</Aside>
+
+To keep messages out of your traces, turn error capture off. The exception type is still recorded:
+
+```python title="Python"
+from ai_agent_debugger_sdk import CaptureConfig, TraceSession
+
+with TraceSession("my-agent", capture=CaptureConfig(capture_errors=False)) as tracing:
+    ...
+```
 
 ## Retries
 
@@ -69,4 +88,4 @@ Call `tracing.record_result(result)` at the end. If `result.status == "failed"` 
 
 ## Delivery
 
-Spans are exported in batches by a background processor. A `503` is retried 3 times (after 1, 2 and 4 s); `401`, `413`, `422`, other errors and connection failures drop the batch at once. Stack traces are never exported; the error payload is `{"type", "message"}`.
+Spans are exported in batches by a background processor. A `429`, `502`, `503` or `504` is retried up to 3 times (after 1, 2 and 4 s) on a background thread, then the batch is dropped. `401`, `413`, `422`, other errors and connection failures drop the batch at once. Stack traces are never exported; the error payload is `{"type", "message"}`.

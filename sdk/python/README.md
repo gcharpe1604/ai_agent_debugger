@@ -53,6 +53,25 @@ Trace 4f2a9c1e...: exported (3 acknowledged spans)
 
 Open **Tracing** in the app and select the run.
 
+## Errors and sensitive data
+
+When a traced call or block raises, the span records the exception's type and its message (`str(error)`, cut to 4,096 characters), and the exception reaches your code unchanged. Stack traces are never sent.
+
+Exception text can contain sensitive data, for example a rejected value or a URL with a token. Redaction goes by field name and does not search inside text. To keep messages out of your traces:
+
+```python
+from ai_agent_debugger_sdk import CaptureConfig, TraceSession
+
+with TraceSession("my-agent", capture=CaptureConfig(capture_errors=False)) as tracing:
+    ...
+```
+
+The exception's type is still recorded.
+
+## Delivery
+
+Spans are sent in batches from a background thread. HTTP 429, 502, 503 and 504 are retried up to 3 times (after 1, 2 and 4 s), then the batch is dropped. Any other error status and a failed connection drop the batch at once. When the session ends it waits up to 10 s for a pending retry. A delivery problem never raises into your code; the line on stderr then says `delivery failed`.
+
 ## Documentation
 
 - [Quickstart](https://ai-agent-debugger.duckdns.org/docs/get-started/quickstart/)
