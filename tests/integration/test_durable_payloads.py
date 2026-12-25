@@ -28,6 +28,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import Status, StatusCode
 
 from agent_debugger_api.api.routes.traces import get_span_publisher
 from agent_debugger_api.auth.deps import ingest_user
@@ -155,6 +156,59 @@ class DurablePayloadTests(unittest.TestCase):
             self.assertEqual(getattr(record, f"{kind}_payload"), "")
         self.assertEqual(record.error_type, "ValueError")
         self.assertNotIn(SECRET, record.model_dump_json())
+
+    def test_openinference_and_gen_ai_spans_reach_the_span_record(self):
+        def work(debugger):
+            tracer = debugger._tracer
+            with tracer.start_as_current_span("graph", attributes={
+                "openinference.span.kind": "CHAIN", "input.value": '{"question": "where?"}',
+                "metadata": "caller metadata", "session.id": "s-1",
+            }):
+                tracer.start_span("llm", attributes={
+                    "openinference.span.kind": "LLM", "llm.model_name": "m-1", "llm.provider": "p-1",
+                    "llm.token_count.prompt": 2**32 - 1, "llm.token_count.completion": 0,
+                    "llm.token_count.total": 2**32, "output.value": "plain text",
+                }).end()
+                tracer.start_span("chat", attributes={
+                    "gen_ai.operation.name": "chat", "gen_ai.request.model": "m-2",
+                    "gen_ai.provider.name": "p-2", "gen_ai.usage.input_tokens": 3,
+                    "gen_ai.usage.output_tokens": 4, "gen_ai.response.finish_reasons": ["stop"],
+                    "gen_ai.input.messages": '[{"role": "user", "content": "hi"}]',
+                }).end()
+                tool = tracer.start_span("tool", attributes={
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.call.arguments": json.dumps({"order": 42, "api_key": SECRET}),
+                })
+                tool.record_exception(LookupError("order 42 not found"))
+                tool.set_status(Status(StatusCode.ERROR, "failed\nTraceback (most recent call last):\n  File x"))
+                tool.end()
+                tracer.start_span("odd", attributes={
+                    "openinference.span.kind": 7, "llm.model_name": True, "input.value": 1.5,
+                    "llm.token_count.prompt": -1, "session.id": (1, 2),
+                }).end()
+
+        records = self.run_and_ingest(work)
+        graph, llm, chat, tool, odd = (records[name] for name in ("graph", "llm", "chat", "tool", "odd"))
+        self.assertEqual([record.operation_type for record in (graph, llm, chat, tool, odd)],
+                         ["run", "model", "model", "tool", "custom"])
+        self.assertEqual({record.parent_span_id for record in (llm, chat, tool, odd)}, {graph.span_id})
+        self.assertEqual(json.loads(graph.input_payload), {"question": "where?"})
+        self.assertEqual(dict(graph.attributes), {"openinference.span.kind": "CHAIN", "session.id": "s-1"})
+
+        self.assertEqual((llm.model, llm.provider), ("m-1", "p-1"))
+        self.assertEqual((llm.input_tokens, llm.output_tokens, llm.total_tokens), (2**32 - 1, 0, None))
+        self.assertEqual(json.loads(llm.output_payload), "plain text")
+        self.assertEqual((chat.model, chat.provider, chat.input_tokens, chat.output_tokens), ("m-2", "p-2", 3, 4))
+        self.assertEqual(json.loads(chat.input_payload), [{"role": "user", "content": "hi"}])
+
+        self.assertIs(tool.input_state, PayloadState.REDACTED)
+        self.assertEqual(json.loads(tool.input_payload), {"order": 42, "api_key": "[redacted]"})
+        self.assertEqual(tool.status_description, "failed")
+        self.assertEqual(json.loads(tool.error_payload), {"type": "LookupError", "message": "order 42 not found"})
+
+        self.assertFalse(odd.model)
+        self.assertIsNone(odd.input_tokens)
+        self.assertEqual(json.loads(odd.input_payload), 1.5)
 
     def test_sdk_and_ingest_agree_on_the_payload_cap(self):
         # The SDK never produces a payload the ingest would reject (§9 P3, P9).

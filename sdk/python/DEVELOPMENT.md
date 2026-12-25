@@ -215,6 +215,27 @@ Attribute keys that match a secret field name are exported as `"[redacted]"`.
 Per span, attributes and events are each limited to 32 KiB; attributes past
 that are dropped and counted in `debugger.export.dropped_attributes`.
 
+### OpenInference and gen_ai spans
+
+A span without `debugger.operation.type` that has `openinference.span.kind` or
+`gen_ai.operation.name` is read by `semconv.py`: step type, model, provider,
+token counts, input and output. All foreign names are in the tables of that
+module. The exporter's `CaptureConfig` applies to these spans: its switches,
+limits and redaction by field name (JSON text is parsed first). Their other
+attributes, and those of their events, are sent only if they are on the
+allowlist; the rest is dropped. A traceback in a status description or an
+exception message is cut off. Every other span is encoded as described above.
+
+In these payloads, redaction also reads JSON nested in text: a string that is
+itself a JSON object or array, such as a tool result or tool-call arguments,
+and JSON text inside that. A string with a secret field is replaced by its
+redacted JSON (state `redacted`); one without is sent unchanged. This happens
+before the payload is cut to `max_payload_bytes`. Text past the limits (8
+levels, 64 nested containers, 1,048,576 characters per payload) is sent as
+`"[truncated]"`, never unchecked. Other text is not searched: a Python `repr`
+such as `{'token': '...'}`, a sentence, JSON with text around it, or invalid
+JSON can still carry a secret.
+
 Delivery: `export` makes one attempt on the calling thread. HTTP 429, 502, 503
 and 504 are retried up to 3 times with exponential backoff (1 s, 2 s, 4 s) on
 the exporter's own daemon thread, then dropped. A 401, a 413, a 422, any other
@@ -245,6 +266,10 @@ calls, and assert that SDK imports resolve to this package's source directory.
 The durable exporter tests post to a stub HTTP server on loopback.
 They cover hierarchy, async concurrency, failures/recovery, capture safety and
 limits, and host-provider ownership.
+
+`tests_contract/` runs a real LangGraph graph under the LangChain instrumentor
+with a fake chat model. Its packages are in the `contract` extra, and CI runs
+it on Python 3.12; the command is at the top of the test file.
 
 The root `test_sdk.py` remains a console demonstration. Importing it has no
 tracing side effects; running it directly executes `main()`.

@@ -26,8 +26,14 @@ jobs:
       - run: >
           uv run --python ${{ matrix.python }} --project sdk/python --locked --extra test
           python -B -m pytest -q -p no:cacheprovider sdk/python/tests
-      # These locks record the version of the SDK in sdk/python: a version bump
-      # breaks `uv run --locked` in them until each one is relocked.
+      # A real instrumentation library; its packages stay out of the step above.
+      - name: Contract test with the LangChain instrumentor
+        if: matrix.python == '3.12'
+        run: >
+          uv run --python 3.12 --project sdk/python --locked --extra contract
+          python -B -m pytest -q -p no:cacheprovider sdk/python/tests_contract
+      # These locks record the metadata of the SDK in sdk/python: a version
+      # bump or a new extra breaks `uv run --locked` in them until each is relocked.
       - name: Example agents' locks match the SDK
         run: |
           failed=0
