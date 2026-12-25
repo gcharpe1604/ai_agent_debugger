@@ -7,6 +7,10 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
 
 From a new account to your first trace. You need Python 3.10 or newer.
 
+<Aside type="caution">
+Traces hold content. Prompts, model answers, tool arguments and tool results are sent to the server you configure, unless you [turn that off](#keep-content-out).
+</Aside>
+
 <Steps>
 
 1. **Create an account**
@@ -19,11 +23,13 @@ From a new account to your first trace. You need Python 3.10 or newer.
 
 2. **Install the SDK**
 
+   Name the library your agent uses: `langchain` (also for LangGraph), `openai` or `anthropic`.
+
    ```sh title="Terminal"
-   pip install ai-agent-debugger-sdk
+   pip install "ai-agent-debugger-sdk[openai]"
    ```
 
-   The SDK is published on PyPI as `ai-agent-debugger-sdk`. The example below also uses `python-dotenv` to read a `.env` file: `pip install python-dotenv`. Plain environment variables work just as well.
+   Several work too (`[langchain,openai]`), and `[all]` is all three. The example below also uses `python-dotenv` to read a `.env` file: `pip install python-dotenv`. Plain environment variables work just as well.
 
 3. **Point it at your server**
 
@@ -36,51 +42,82 @@ From a new account to your first trace. You need Python 3.10 or newer.
 
    The endpoint must end in `/api/v1/traces` and use `https` (plain `http` is allowed only for `localhost`/`127.0.0.1`). Keep `.env` out of version control.
 
-4. **Wrap your agent**
+4. **Add `init()`**
 
    ```python title="agent.py"
    from dotenv import load_dotenv
-   from ai_agent_debugger_sdk import TraceSession
+   from openai import OpenAI
+   from ai_agent_debugger_sdk import init
 
-   load_dotenv()  # AGENT_DEBUGGER_ENDPOINT and AGENT_DEBUGGER_API_KEY
+   load_dotenv()  # AGENT_DEBUGGER_ENDPOINT, AGENT_DEBUGGER_API_KEY, OPENAI_API_KEY
+   debugger = init("my-agent")
 
-   class Tools:
-       def search(self, query):
-           return {"hits": 3}
-
-   with TraceSession("my-agent") as tracing:
-       tools = tracing.instrument(
-           Tools(),
-           {"search": ("tool", "Tools.search")},
-           payloads={"search": (lambda query: {"query": query}, lambda result: result)},
+   client = OpenAI()
+   with debugger.run("support-question"):
+       answer = client.chat.completions.create(
+           model="gpt-4.1-mini",
+           messages=[{"role": "user", "content": "How long do refunds take?"}],
        )
-       with tracing.operation("agent", "MyAgent.run"):
-           tools.search("refund policy")
+       print(answer.choices[0].message.content)
    ```
 
-   `TraceSession` opens one run. `instrument` wraps the methods you name on that one object; `operation` marks a block of your own code. [TraceSession](/docs/sdk/trace-session/) explains each part.
-
-   <Aside type="caution">
-   If a traced step raises, its exception message is stored with the run. That text can contain sensitive data, and redaction, which goes by field name, does not search inside it. `TraceSession("my-agent", capture=CaptureConfig(capture_errors=False))` turns it off; see [Exception messages](/docs/sdk/trace-session/#exception-messages).
-   </Aside>
+   Call `init()` once, when your program starts. From then on every call through a supported library is recorded: model, tokens, input and output. `run()` groups the calls of one task into one run.
 
 5. **Run it and open Tracing**
 
-   When the session ends, the SDK flushes and prints one line to stderr:
+   The spans are sent in the background, and what is left when the program ends. Open **Tracing** in the app and select the run.
 
-   ```text title="Output"
-   Trace 4f2a9c1e...: exported (3 acknowledged spans)
-   ```
-
-   Open **Tracing** in the app and select the run.
-
-   Next, [Instrument an LLM agent](/docs/get-started/instrument-an-agent/) traces a real agent: model calls, tools, a retry and a failure, and how to read each in the app.
+   Next, [Automatic tracing](/docs/sdk/automatic-tracing/) has the details, including what is not seen automatically.
 
 </Steps>
 
+## Keep content out
+
+```python title="agent.py"
+from ai_agent_debugger_sdk import CaptureConfig, init
+
+debugger = init("my-agent", capture=CaptureConfig(capture_inputs=False, capture_outputs=False))
+```
+
+The run keeps its steps, models, token counts, timing and errors, without prompts, answers or tool data. An error message is text too and can contain sensitive data; `capture_errors=False` leaves it out as well. [Capture and redaction](/docs/sdk/capture-and-redaction/) has every option.
+
+## Without a supported library
+
+`TraceSession` records the steps you name, with no extra to install:
+
+```python title="agent.py"
+from dotenv import load_dotenv
+from ai_agent_debugger_sdk import TraceSession
+
+load_dotenv()  # AGENT_DEBUGGER_ENDPOINT and AGENT_DEBUGGER_API_KEY
+
+class Tools:
+    def search(self, query):
+        return {"hits": 3}
+
+with TraceSession("my-agent") as tracing:
+    tools = tracing.instrument(
+        Tools(),
+        {"search": ("tool", "Tools.search")},
+        payloads={"search": (lambda query: {"query": query}, lambda result: result)},
+    )
+    with tracing.operation("agent", "MyAgent.run"):
+        tools.search("refund policy")
+```
+
+`TraceSession` opens one run. `instrument` wraps the methods you name on that one object; `operation` marks a block of your own code. When the session ends, the SDK flushes and prints one line to stderr:
+
+```text title="Output"
+Trace 4f2a9c1e...: exported (3 acknowledged spans)
+```
+
+If a traced step raises, its exception message is stored with the run; see [Exception messages](/docs/sdk/trace-session/#exception-messages). [TraceSession](/docs/sdk/trace-session/) explains each part, and [Instrument an LLM agent](/docs/get-started/instrument-an-agent/) traces a real agent with it: model calls, tools, a retry and a failure.
+
 ## Try the example agents
 
-The repository has four example agents in `examples/`: `tool_task_agent`, `rag_agent`, `langgraph_workflow_agent` and `research_planning_agent`. Each loads the nearest `.env` at start and has controlled scenarios that need no model key, including failures and recovered retries:
+`examples/auto_traced_agent` in the repository is a LangGraph agent traced with `init()` and `run()` alone. Its three controlled runs (a success, a failure, a recovered failure) need no model key.
+
+Four more use `TraceSession`: `tool_task_agent`, `rag_agent`, `langgraph_workflow_agent` and `research_planning_agent`. Each loads the nearest `.env` at start and has controlled scenarios that need no model key, including failures and recovered retries:
 
 <Tabs syncKey="shell">
   <TabItem label="PowerShell">
@@ -107,8 +144,10 @@ The repository has four example agents in `examples/`: `tool_task_agent`, `rag_a
 
 | You see | Meaning | Fix |
 |---|---|---|
+| “AGENT_DEBUGGER_ENDPOINT is not set” | `init()` found no endpoint, so nothing is traced. | Load your `.env` before calling `init()`. |
+| “installed but not traced” | The library is there, its extra is not. | Run the `pip install` command in the message. |
 | No “Trace …” line | The session did nothing: `AGENT_DEBUGGER_ENDPOINT` is unset or empty. | Load your `.env` before creating `TraceSession`. |
-| “delivery failed” and a 401 warning | The API key is missing, wrong or was rotated. | Copy a fresh key from Settings → API key. |
+| A 401 warning (and “delivery failed”) | The API key is missing, wrong or was rotated. | Copy a fresh key from Settings → API key. |
 | “delivery failed” after retries | The server answered `503` (its buffer, Kafka, is unavailable), or a proxy in front of it answered `429`, `502` or `504`. The SDK retried 3 times. | Check the server; see [Self-hosting](/docs/self-hosting/docker-compose/). |
 | “delivery failed” at once | The server could not be reached, or it answered `413` (batch too large) or `422` (invalid span). Not retried. | Check the endpoint address; see [Ingest](/docs/api/ingest/). |
 | Exported, but not in Tracing | The trace writer has not stored it yet, or you are signed in to another account. | Refresh after a few seconds; check the account. |

@@ -1,0 +1,114 @@
+---
+title: Automatic tracing
+description: One init() call traces LangChain, LangGraph, OpenAI and Anthropic.
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+`init()` records every call your program makes through a supported library. You wrap nothing yourself.
+
+<Aside type="caution">
+Prompts, model answers, tool arguments and tool results are sent to your server by default. See [Capture and redaction](#capture-and-redaction) to change that.
+</Aside>
+
+```python title="agent.py"
+from ai_agent_debugger_sdk import init
+
+debugger = init("my-agent")
+```
+
+## Supported libraries
+
+| Library | Install | Recorded |
+|---|---|---|
+| LangChain, LangGraph | `pip install "ai-agent-debugger-sdk[langchain]"` | graph, nodes, chat models, tools, retrievers |
+| OpenAI | `pip install "ai-agent-debugger-sdk[openai]"` | chat completions, responses and embeddings, also async and streamed |
+| Anthropic | `pip install "ai-agent-debugger-sdk[anthropic]"` | messages, also async and streamed |
+
+`[all]` installs all three. Each extra holds only the [OpenInference](https://github.com/Arize-ai/openinference) instrumentation package; the library itself is yours to install.
+
+`init()` turns on every library that is installed with its extra. To choose, pass names:
+
+```python title="Python"
+init("my-agent", instrument=("langchain",))  # only this one
+init("my-agent", instrument=())              # none: only the spans you add yourself
+```
+
+- With LangChain and a model client both on, one model call gives two nested model spans, each with the same tokens. Name only `langchain` to get one.
+- A streamed OpenAI chat reports tokens only with `stream_options={"include_usage": True}`.
+- A library your application already instruments itself is left as it is.
+
+## Arguments
+
+| Argument | Default |
+|---|---|
+| `service_name` | required; the agent's name in Tracing |
+| `endpoint` | `AGENT_DEBUGGER_ENDPOINT`. Without one, nothing is traced and your program runs as if the SDK were absent. |
+| `api_key` | `AGENT_DEBUGGER_API_KEY` |
+| `capture` | inputs, outputs and errors on; see below |
+| `instrument` | every installed library |
+
+Call `init()` once per process. A second call returns the first debugger and logs a warning.
+
+## Group calls into a run
+
+```python title="Python"
+with debugger.run("support-question"):
+    graph.invoke({"messages": [("user", question)]})
+```
+
+Everything inside belongs to one run. Without `run()`, a LangGraph graph is a run of its own, and so is each separate model call. Runs that execute at the same time, in threads or async tasks, stay separate. A `run()` inside another one is a step of it.
+
+## Your own functions
+
+These are **not** seen automatically:
+
+- your own functions, including plain functions you use as tools without LangChain;
+- your own HTTP calls to a model, and clients of other providers;
+- that one tool call is a retry of an earlier one. Both are recorded, but not linked.
+
+Record them yourself:
+
+```python title="Python"
+def search_orders(customer):
+    with debugger.tool("search_orders") as span:
+        span.set_input({"customer": customer})
+        orders = database.find(customer)
+        span.set_output(orders)
+        return orders
+```
+
+There are also `debugger.model(...)`, `debugger.retrieval(...)` and `debugger.agent(...)`. The span appears below the node or tool it runs in. `set_input` and `set_output` take plain data: dicts, lists, text and numbers.
+
+## Short-lived jobs
+
+Spans are sent in the background, about once a second, and once more when the process ends (for at most 5 seconds). A process that is stopped from outside, such as a serverless function, does not get there. Flush at the end of the work:
+
+```python title="Python"
+debugger.flush(timeout=5)  # seconds; False if something was not delivered
+```
+
+`debugger.shutdown()` flushes, stops, and removes the instrumentation. `init()` can be called again after it.
+
+A server that is slow or down does not slow your calls and never raises into them.
+
+## Capture and redaction
+
+```python title="Python"
+from ai_agent_debugger_sdk import CaptureConfig, init
+
+init("my-agent", capture=CaptureConfig(capture_inputs=False, capture_outputs=False))
+```
+
+- Without a `capture` argument, `init()` uses `CaptureConfig(max_payload_bytes=65_536, max_nodes=5_000, max_depth=16)`: larger limits than elsewhere, because a payload is a whole conversation. Longer payloads are cut.
+- A `capture` you pass is used exactly as given, including the smaller limits of `CaptureConfig()`.
+- Redaction goes by field name, also inside JSON text such as a tool result. A secret in a sentence, in a prompt or in an error message is not found. Add names with `secret_fields`, or turn the content off.
+- `capture_errors=False` leaves out error messages.
+
+## Applications that already use OpenTelemetry
+
+`init()` has its own tracer provider and does not touch yours. Your spans are not sent to Agent Debugger, and its spans are not sent to your backend. Inside a request you already trace, `debugger.run()` starts a new trace.
+
+One effect to know: a span of your own that starts inside a run, for example from an HTTP client you instrumented, takes the run's step as its parent. In your own backend it then belongs to a trace you do not see there, not to the request.
+
+To send spans through your own provider instead, see [Using your own OpenTelemetry provider](/docs/sdk/opentelemetry/).

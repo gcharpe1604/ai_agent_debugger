@@ -37,13 +37,25 @@ Documentation = "https://ai-agent-debugger.duckdns.org/docs/"
 Source = "https://github.com/gcharpe1604/ai_agent_debugger"
 
 [project.optional-dependencies]
+# What init() needs to trace each library. The library itself is the application's.
+langchain = ["openinference-instrumentation-langchain>=0.1.94,<0.2"]
+openai = ["openinference-instrumentation-openai>=0.1.81,<0.2"]
+anthropic = ["openinference-instrumentation-anthropic>=3.4.3,<4"]
+all = [
+    "openinference-instrumentation-langchain>=0.1.94,<0.2",
+    "openinference-instrumentation-openai>=0.1.81,<0.2",
+    "openinference-instrumentation-anthropic>=3.4.3,<4",
+]
 test = ["pytest>=8,<10"]
-# Only for tests_contract/: a real instrumentation library against semconv.py.
+# Only for tests_contract/: the real libraries against init() and semconv.py.
 contract = [
     "pytest>=8,<10",
+    "ai-agent-debugger-sdk[all]",
+    "anthropic>=2,<3",
+    "langchain-anthropic>=1,<2",
     "langchain-core>=1,<2",
     "langgraph>=1,<2",
-    "openinference-instrumentation-langchain>=0.1.94,<0.2",
+    "openai>=3,<4",
 ]
 
 [tool.setuptools.packages.find]

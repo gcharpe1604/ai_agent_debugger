@@ -5,7 +5,7 @@ description: CaptureConfig limits and how secret fields are redacted.
 
 import { Aside } from '@astrojs/starlight/components'
 
-Pass `capture=CaptureConfig(...)` to `TraceSession` (or to `Debugger` and `DurableSpanExporter`) to change what is recorded:
+Pass `capture=CaptureConfig(...)` to `init()` or `TraceSession` (or to `Debugger` and `DurableSpanExporter`) to change what is recorded:
 
 | Option | Default | Allowed |
 |---|---|---|
@@ -17,9 +17,11 @@ Pass `capture=CaptureConfig(...)` to `TraceSession` (or to `Debugger` and `Durab
 | `max_nodes` | 512 | 1 – 10,000 |
 | `secret_fields` | `()` | extra field names to redact |
 
+`init()` without a `capture` argument uses larger limits: 65,536 bytes, depth 16 and 5,000 nodes.
+
 ## Redaction
 
-Fields named like passwords, API keys, tokens, cookies, authorization headers, client secrets, private keys and credentials are replaced with `"[redacted]"` at any depth, before the value is measured. Matching ignores case and punctuation.
+Fields named like passwords, API keys, tokens, cookies, authorization headers, client secrets, private keys and credentials are replaced with `"[redacted]"` at any depth, before the value is measured. Matching ignores case and punctuation. In [automatically traced](/docs/sdk/automatic-tracing/) steps this includes JSON inside text, such as a tool result.
 
 <Aside type="caution">
 Redaction is by field name, not content. A secret inside free text or under an unusual key is not caught. Add the key to `secret_fields`, or leave the value out of what you record. [Exception messages](/docs/sdk/trace-session/#exception-messages) are free text too; `capture_errors=False` turns them off.

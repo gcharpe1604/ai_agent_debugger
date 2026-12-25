@@ -6,11 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 AI Agent Debugger: a platform for debugging AI agent executions through structured OpenTelemetry traces. It is a monorepo of independent packages, and each has its own `pyproject.toml`/`uv.lock` or `package.json`:
 
-- `sdk/python` — `ai_agent_debugger_sdk`, a thin OTel-based capture SDK (`Debugger`, `TraceSession`, `HttpSpanExporter`).
+- `sdk/python` — `ai_agent_debugger_sdk`, a thin OTel-based capture SDK (`init`, `Debugger`, `TraceSession`, `HttpSpanExporter`).
 - `backend` — `agent_debugger_api`, a FastAPI app (`agent_debugger_api.main:app`).
 - `frontend` — a React 19 + Vite UI (JavaScript, no TypeScript).
 - `docs-site` — the public docs, an Astro Starlight site served at `/docs/` (`base: '/docs'`, output `dist/docs/`). Its theme imports `frontend/src/styles/tokens.css` and `chrome.css` (the wordmark, theme pill and header shared with the landing page and the auth pages; the column footer is the docs site's own), and it reads the app's theme key `agent-debugger.frontend.v1.theme`. Built into the web image by `frontend/Dockerfile` and served by Caddy before the SPA fallback. Production is a Vultr VM (https://ai-agent-debugger.duckdns.org) using that Caddy route. The Vite dev server (5175) does not serve `/docs/`: run `docs-site` on 4321 or preview a combined build. UI text uses Inter only; JetBrains Mono is for code, identifiers and the wordmark (user decision 2026-11-29: no mono uppercase labels). Exception, the landing page only: monospace section labels are allowed there (user decision 2026-12-17).
-- `examples/{tool_task_agent,rag_agent,research_planning_agent,langgraph_workflow_agent}` — four standalone agent workloads. Each depends on the SDK as an editable path dependency (`[tool.uv.sources]`). `examples/refund-agent` is legacy and **excluded** from the integration.
+- `examples/{tool_task_agent,rag_agent,research_planning_agent,langgraph_workflow_agent}` — four standalone agent workloads. Each depends on the SDK as an editable path dependency (`[tool.uv.sources]`), and so does `examples/auto_traced_agent`, a small LangGraph agent traced by `init()` alone (`run success|failure|recovered`, `ask`). `examples/refund-agent` is legacy and **excluded** from the integration.
 
 The development shell is Windows PowerShell. The docs use `npm.cmd` and `.\.venv\Scripts\python.exe`.
 
@@ -47,6 +47,9 @@ npx vitest run -t "name of test"                            # single test
 
 # SDK (from sdk/python)
 .\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider
+
+# SDK contract tests with the real libraries (own extra; no network)
+uv run --python 3.12 --project sdk/python --locked --extra contract python -B -m pytest -q -p no:cacheprovider sdk/python/tests_contract
 
 # Each example agent (from examples/<agent>; install with pip install -e '.[test]')
 .\.venv\Scripts\python.exe -m pytest -q
@@ -87,10 +90,10 @@ Leftovers from the older design are empty (0-byte) files: backend `analysis/` (r
 
 **SDK semantics worth knowing** (`sdk/python/DEVELOPMENT.md` has the full spec; `README.md` is the PyPI page):
 - `Debugger` never replaces a global/host OTel provider. It reuses one if present, otherwise it creates a private console-exporting provider.
-- `run()` follows normal OTel parentage, so a nested run is a child span, not a new trace.
+- `run()` follows normal OTel parentage, so a nested run is a child span, not a new trace. Exception: on a debugger of `init()`, a run below a span of another provider starts a new trace.
 - Capture accepts only exact built-in JSON-like types. It does not call `str()`/`repr()` on application objects (one exception: on the durable path `TraceSession` records `str(error)` of an escaping exception, unless `capture_errors=False`), redacts secret field names recursively, and is bounded by bytes, depth and node count.
 - Instrumentation is fail-open: capture errors are swallowed, and user exceptions propagate unchanged.
-- There is no global monkey patching. `TraceSession` wraps explicitly named methods on caller-owned instances.
+- `init()` (`auto.py`) is the only global patching: it turns on the OpenInference instrumentors of LangChain, OpenAI and Anthropic (optional extras) on a private provider, and `Debugger.shutdown()` removes them. `TraceSession` wraps explicitly named methods on caller-owned instances. The core package keeps two dependencies and must import without any extra.
 
 **Example agents:** each has a controlled (deterministic) mode and a live mode (one OpenAI-compatible HTTP endpoint, configured by the agent's ignored `.env`). Controlled runs mark the root span `debugger.execution.mode=controlled`, and their planner functions are recorded as custom operations, not model calls. `data/scenarios/*` are runtime inputs. `ground_truth/*` are evaluation-only expected outcomes, validated by `tests/ground_truth_schema.py` and never read at runtime or packaged.
 
