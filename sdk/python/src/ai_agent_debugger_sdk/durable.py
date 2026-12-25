@@ -3,7 +3,8 @@
 Kept apart from transport.py (local-1: loopback only, metadata only). This one
 sends payloads: the capture attributes SpanHandle writes (`debugger.input`,
 `debugger.output` and their flags) become `input_*` / `output_*` payload fields
-with a state, and the first exception event becomes the error payload.
+with a state, and the first exception event becomes the error payload. Spans of
+auto-instrumentation libraries (OpenInference, gen_ai.*) are read by semconv.py.
 
 Policy is docs/proposals/clickhouse-span-record.md §9 (user decisions
 2026-11-16 and 2026-12-25). The API key (`api_key=` or
@@ -28,6 +29,7 @@ from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.trace import format_span_id, format_trace_id
 
 from .capture import MAX_PAYLOAD_BYTES, CaptureConfig, serialize_capture
+from .semconv import EXCEPTION_KEYS, allowed, map_span, without_traceback
 
 DURABLE_PATH = "/api/v1/traces"
 MAX_BODY_BYTES = 4 * 1024 * 1024  # the route's body limit
@@ -93,7 +95,7 @@ def _payload(attributes, kind):
     return ("redacted" if f"{key}.redacted" in flags else "captured"), text, flags
 
 
-def _error(span, capture):
+def _error(span, capture, mapped):
     """(state, payload, error_type) from the first exception event. Never a stack trace."""
     event = next((event for event in span.events if event.name == "exception"), None)
     if event is None:
@@ -101,6 +103,8 @@ def _error(span, capture):
     attributes = event.attributes or {}
     kind, message = attributes.get("exception.type"), attributes.get("exception.message")
     error_type = _text(kind, 256) if type(kind) is str else ""
+    if mapped:
+        message = without_traceback(message)
     if not capture.capture_errors:
         return "disabled", "", error_type
     try:
@@ -156,7 +160,8 @@ def encode_span(span, capture):
     if span.end_time is None:
         raise ValueError("Only ended spans are exported")
     source = span.attributes or {}
-    operation = source.get("debugger.operation.type")
+    mapped = map_span(source, span.parent is None, capture)
+    operation = mapped.operation_type if mapped else source.get("debugger.operation.type")
     record = {
         "trace_id": format_trace_id(span.context.trace_id),
         "span_id": format_span_id(span.context.span_id),
@@ -169,6 +174,8 @@ def encode_span(span, capture):
         "service_name": _text(str(span.resource.attributes.get("service.name", "")), 256),
     }
     description = span.status.description
+    if mapped:
+        description = without_traceback(description)
     if capture.capture_errors and type(description) is str and description:
         record["status"]["description"] = _text(description, MAX_STRING)
 
@@ -188,13 +195,18 @@ def encode_span(span, capture):
         value = source.get(key)
         if type(value) is str and value:
             record[field] = _text(value, 256)
+    if mapped:
+        for field, value in mapped.fields.items():
+            record.setdefault(field, _text(value, 256) if type(value) is str else value)
 
-    attributes, dropped, _ = _attributes(source, capture, ATTRIBUTE_BUDGET, _CAPTURE_KEYS)
+    attributes, dropped, _ = _attributes(
+        mapped.attributes if mapped else source, capture, ATTRIBUTE_BUDGET, _CAPTURE_KEYS
+    )
     for kind in ("input", "output"):
-        state, payload, flags = _payload(source, kind)
+        state, payload, flags = _payload(mapped.payloads[kind] if mapped else source, kind)
         record[f"{kind}_state"], record[f"{kind}_payload"] = state, payload
         attributes.update(flags)
-    record["error_state"], record["error_payload"], error_type = _error(span, capture)
+    record["error_state"], record["error_payload"], error_type = _error(span, capture, mapped)
     if error_type:
         record["error_type"] = error_type
     if dropped:
@@ -208,7 +220,12 @@ def encode_span(span, capture):
         budget -= len(json.dumps(name)) + 64
         if budget < 0:
             break
-        event_attributes, _, budget = _attributes(event.attributes or {}, capture, budget, hidden)
+        event_source = event.attributes or {}
+        if mapped:
+            event_source = allowed(event_source, EXCEPTION_KEYS)
+            if "exception.message" in event_source:
+                event_source["exception.message"] = without_traceback(event_source["exception.message"])
+        event_attributes, _, budget = _attributes(event_source, capture, budget, hidden)
         events.append({"name": name, "time": event.timestamp, "attributes": event_attributes})
     record["events"] = events
     return record
@@ -236,7 +253,9 @@ class DurableSpanExporter(SpanExporter):
 
     `capture` supplies the error-capture switch, the limits for the error
     payload and the secret field names applied to attribute keys. Input and
-    output payloads were already bounded and redacted when they were recorded.
+    output payloads of this SDK's spans were already bounded and redacted when
+    they were recorded; for OpenInference and gen_ai spans (semconv.py) that
+    happens here, so `capture` decides what they send.
 
     Delivery: `export` makes one attempt on the calling thread. A 429, 502, 503
     or 504 (RETRY_STATUSES) hands the request to this exporter's own daemon

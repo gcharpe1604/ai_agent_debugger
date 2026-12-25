@@ -1,0 +1,221 @@
+"""OpenInference and OpenTelemetry `gen_ai.*` spans -> protocol "1" fields.
+
+Auto-instrumentation libraries describe model calls, tools and retrievals with
+their own attribute names. `map_span` reads those names for the durable
+exporter; nothing else in the SDK knows them. They are all in the tables below.
+The gen_ai conventions are still in Development status: expect to edit these.
+
+Privacy: content reaches the wire as the input, output or error payload only,
+under the CaptureConfig switches and redaction. Raw attributes go through an
+allowlist. A denylist is not enough: every library adds its own content
+attributes (messages, documents, caller metadata).
+
+A bad attribute costs its own field, never the span.
+"""
+
+import json
+import math
+from typing import NamedTuple
+
+from .capture import serialize_capture
+
+# --- foreign names: the only place they appear ----------------------------
+
+OPENINFERENCE_KIND = "openinference.span.kind"
+GEN_AI_OPERATION = "gen_ai.operation.name"
+
+# Any other kind or operation is "custom". In every list the first usable name
+# wins, and OpenInference comes before gen_ai.
+OPENINFERENCE_OPERATIONS = {
+    "LLM": "model",
+    "EMBEDDING": "model",
+    "TOOL": "tool",
+    "RETRIEVER": "retrieval",
+    "AGENT": "agent",
+}
+GEN_AI_OPERATIONS = {
+    "chat": "model",
+    "generate_content": "model",
+    "text_completion": "model",
+    "embeddings": "model",
+    "execute_tool": "tool",
+    "retrieval": "retrieval",
+    "invoke_agent": "agent",
+}
+TEXT_FIELDS = {
+    "model": (
+        "llm.response.model_name",
+        "llm.model_name",
+        "llm.request.model_name",
+        "gen_ai.response.model",
+        "gen_ai.request.model",
+    ),
+    "provider": ("llm.provider", "llm.system", "gen_ai.provider.name"),
+}
+TOKEN_FIELDS = {
+    "input_tokens": ("llm.token_count.prompt", "gen_ai.usage.input_tokens"),
+    "output_tokens": ("llm.token_count.completion", "gen_ai.usage.output_tokens"),
+    "total_tokens": ("llm.token_count.total",),
+}
+PAYLOADS = {
+    "input": (
+        "input.value",
+        "gen_ai.input.messages",
+        "gen_ai.tool.call.arguments",
+        "gen_ai.retrieval.query.text",
+    ),
+    "output": (
+        "output.value",
+        "gen_ai.output.messages",
+        "gen_ai.tool.call.result",
+        "gen_ai.retrieval.documents",
+    ),
+}
+# Raw attributes that may leave the process: identifiers, names and counts.
+ALLOWED = frozenset({
+    OPENINFERENCE_KIND,
+    "tool.name",
+    "tool.id",
+    "agent.name",
+    "session.id",
+    "graph.node.id",
+    "graph.node.parent_id",
+    "llm.finish_reason",
+    GEN_AI_OPERATION,
+    "gen_ai.agent.name",
+    "gen_ai.tool.name",
+    "gen_ai.tool.call.id",
+    "gen_ai.tool.type",
+    "gen_ai.conversation.id",
+    "gen_ai.response.finish_reasons",
+    "error.type",
+    "http.response.status_code",
+})
+ALLOWED_PREFIXES = ("debugger.", "llm.token_count.", "gen_ai.usage.")
+# Older gen_ai instrumentation puts prompts in span events, so events are
+# filtered as well. These three are what an exception event may keep.
+EXCEPTION_KEYS = frozenset({"exception.type", "exception.message", "exception.escaped"})
+
+# --------------------------------------------------------------------------
+
+_MAX_TOKENS = 2**32 - 1  # the server's UInt32
+_TRACEBACK = "Traceback (most recent call last)"
+
+
+class MappedSpan(NamedTuple):
+    operation_type: str
+    fields: dict  # model, provider and token counts that were found
+    payloads: dict  # "input"/"output" -> the attributes SpanHandle would have written
+    attributes: dict  # allowlisted raw attributes
+
+
+def map_span(source, is_root, capture):
+    """MappedSpan, or None for a span this module must leave alone."""
+    if "debugger.operation.type" in source or not (OPENINFERENCE_KIND in source or GEN_AI_OPERATION in source):
+        return None
+    operation = _operation(source)
+    if is_root and operation in ("agent", "custom"):
+        operation = "run"
+    fields = {}
+    for field, keys in TEXT_FIELDS.items():
+        value = next((text for text in (_text(source.get(key)) for key in keys) if text), None)
+        if value:
+            fields[field] = value
+    for field, keys in TOKEN_FIELDS.items():
+        value = next((source.get(key) for key in keys if _is_count(source.get(key))), None)
+        if value is not None:
+            fields[field] = value
+    return MappedSpan(
+        operation,
+        fields,
+        {kind: _payload(source, kind, capture) for kind in PAYLOADS},
+        allowed(source),
+    )
+
+
+def allowed(source, extra=frozenset()):
+    """The attributes of a mapped span, or of one of its events, that may be sent."""
+    return {
+        key: _text(value) or value
+        for key, value in source.items()
+        if type(key) is str and (key in ALLOWED or key in extra or key.startswith(ALLOWED_PREFIXES))
+    }
+
+
+def without_traceback(text):
+    """The LangChain instrumentor appends the whole traceback to the error text."""
+    return text.partition(_TRACEBACK)[0].rstrip() if type(text) is str else text
+
+
+def _text(value):
+    """An exact str, also from a str subclass such as an enum member; else None."""
+    return str.__str__(value) if issubclass(type(value), str) else None
+
+
+def _is_count(value):
+    return type(value) is int and 0 <= value <= _MAX_TOKENS
+
+
+def _operation(source):
+    for key, table in (
+        (OPENINFERENCE_KIND, OPENINFERENCE_OPERATIONS),
+        (GEN_AI_OPERATION, GEN_AI_OPERATIONS),
+    ):
+        name = _text(source.get(key))
+        if name:
+            return table.get(name, "custom")
+    return "custom"
+
+
+def _payload(source, kind, capture):
+    """The `debugger.<kind>` attributes SpanHandle would have written for this payload."""
+    target = f"debugger.{kind}"
+    enabled = capture.capture_inputs if kind == "input" else capture.capture_outputs
+    own = {key: value for key, value in source.items()
+           if type(key) is str and (key == target or key.startswith(f"{target}."))}
+    key = next((key for key in PAYLOADS[kind] if source.get(key) is not None), None)
+    if not own and key is None:
+        return {}
+    if not enabled:
+        return {f"{target}.disabled": True}
+    if own:  # captured explicitly on this span
+        return own
+    try:
+        if capture.is_secret(key):
+            captured = serialize_capture({key: None}, capture)
+        else:
+            captured = serialize_capture(_parse(source[key]), capture)
+    except Exception:
+        # Includes RecursionError. Not captured as text: names inside it could
+        # not be redacted.
+        return {f"{target}.capture_error": True}
+    return {
+        target: captured.text,
+        f"{target}.redacted": captured.redacted,
+        f"{target}.truncated": captured.truncated,
+        f"{target}.unsupported": captured.unsupported,
+    }
+
+
+def _parse(value):
+    """JSON text -> its value, so that redaction by field name sees the fields."""
+    if type(value) in (tuple, list):
+        return [_parse(item) for item in value]
+    text = _text(value)
+    if text is None:
+        return value
+    try:
+        return json.loads(text, parse_int=_int, parse_float=_float, parse_constant=str)
+    except ValueError:
+        return text
+
+
+# Numbers json.loads would refuse, or that JSON cannot hold, stay as text. An
+# error here would turn the whole document into unredacted text.
+def _int(digits):
+    return int(digits) if len(digits) <= 300 else digits
+
+
+def _float(digits):
+    number = float(digits)
+    return number if math.isfinite(number) else digits
