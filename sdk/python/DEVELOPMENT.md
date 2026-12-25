@@ -42,7 +42,12 @@ with debugger.run("support-run"):
 
 `Debugger(service_name, *, capture=None, tracer_provider=None)` retains the
 original positional/keyword `service_name` argument. The two new options are
-keyword-only. `endpoint` and `api_key` are not currently accepted.
+keyword-only. `endpoint` and `api_key` belong to `init()` (see Automatic tracing).
+
+`flush(timeout=10.0)` returns whether everything was delivered in time.
+`shutdown(timeout=10.0)` stops what the debugger made itself: the pipeline of
+`init()`, or the private console provider. On a provider of the application
+`flush` asks it to flush, and `shutdown` does nothing.
 
 The context managers `run(name)`, `agent(name)`, `model(name)`, `tool(name)` and
 `retrieval(name)` yield a `SpanHandle`. It provides:
@@ -81,7 +86,8 @@ when the application later configures a new global provider.
 
 ## Run and exception semantics
 
-`run()` follows ordinary OpenTelemetry parentage. Without an active span it
+`run()` follows ordinary OpenTelemetry parentage, except on a debugger of
+`init()` (see Automatic tracing). Without an active span it
 starts a root in a new trace. Within an active host span or another `run()`, it
 creates a child in the existing trace. It does not detach context or enforce a
 new trace boundary. Independent top-level calls create independent traces.
@@ -252,6 +258,38 @@ This policy is a user decision of 2026-11-16, with the retried statuses and the
 real exception message decided on 2026-12-25:
 `docs/proposals/clickhouse-span-record.md` §9.
 
+## Automatic tracing: `init()`
+
+`auto.py`. `init(service_name, *, endpoint, api_key, capture, instrument)`
+builds one private pipeline (`TracerProvider`, `BatchSpanProcessor`,
+`DurableSpanExporter`) and turns on the OpenInference instrumentors of
+langchain, openai and anthropic. They are extras, imported only then. There is
+one active debugger per process; `shutdown()` frees the place.
+
+This is the one place where the SDK patches libraries globally, through those
+instrumentors, and `shutdown()` undoes it. An instrumentor that the application
+already turned on is left alone, because there is one instance per process. A
+library that cannot be instrumented is logged and skipped.
+
+- **No endpoint:** one warning, no provider, thread or patch. The debugger's
+  spans do nothing and do not become the current span. `shutdown()` leaves the
+  debugger in the same state.
+- **Status:** a `run`, `tool` or other helper span that ends without an
+  exception is `OK`. On other debuggers it stays `UNSET`.
+- **Limits:** 10,000 attributes per span, because instrumentors write several
+  per message and OpenTelemetry drops the oldest above 128. The value length is
+  unlimited even if `OTEL_*_VALUE_LENGTH_LIMIT` is set: JSON cut there could
+  not be redacted by field name. Everything is sampled, whatever the
+  application's own span or `OTEL_TRACES_SAMPLER` says.
+- **Foreign parents:** the current span may belong to the application's
+  provider, whose spans we never receive. `run()` then starts a new trace. Any
+  other span is exported without a parent; `_Processor` finds these in
+  `on_start` and keeps the mark in memory, never on the span. Such a span keeps
+  the application's trace ID, so two bare calls in one request are two roots of
+  one trace, and so is one of our spans below an application span inside a run.
+- **Exit:** an `atexit` hook flushes for at most 5 s and logs a warning when
+  something was not delivered.
+
 ## Tests and demo
 
 The optional `test` extra declares pytest; runtime dependencies remain only
@@ -267,8 +305,9 @@ The durable exporter tests post to a stub HTTP server on loopback.
 They cover hierarchy, async concurrency, failures/recovery, capture safety and
 limits, and host-provider ownership.
 
-`tests_contract/` runs a real LangGraph graph under the LangChain instrumentor
-with a fake chat model. Its packages are in the `contract` extra, and CI runs
+`tests_contract/` runs the real libraries: a LangGraph graph with a fake chat
+model, and `init()` with the OpenAI, Anthropic and LangChain packages against
+loopback stand-ins for the providers. Its packages are in the `contract` extra, and CI runs
 it on Python 3.12; the command is at the top of the test file.
 
 The root `test_sdk.py` remains a console demonstration. Importing it has no
@@ -276,7 +315,7 @@ tracing side effects; running it directly executes `main()`.
 
 ## CLI-owned live runs
 
-`TraceSession` reads `AGENT_DEBUGGER_ENDPOINT`; unset means no export or method wrapping. On the durable path (`/api/v1/traces`) the exporter sends `Authorization: Bearer <key>` from `AGENT_DEBUGGER_API_KEY` (or `DurableSpanExporter(..., api_key=...)`); the key is never logged. A 401 drops the batch and logs one warning per exporter; it is never retried. It owns a private OTel provider and bounded BatchSpanProcessor, ends and flushes the run explicitly, reports acknowledged delivery, and shuts down only its own provider. It wraps explicitly named methods on caller-owned instances, supports synchronous/asynchronous calls, and records an exception's type and, on the durable path, its message, never its arguments or stack. It does not install global monkey patches.
+`TraceSession` reads `AGENT_DEBUGGER_ENDPOINT`; unset means no export or method wrapping. On the durable path (`/api/v1/traces`) the exporter sends `Authorization: Bearer <key>` from `AGENT_DEBUGGER_API_KEY` (or `DurableSpanExporter(..., api_key=...)`); the key is never logged. A 401 drops the batch and logs one warning per exporter; it is never retried. It owns a private OTel provider and bounded BatchSpanProcessor, ends and flushes the run explicitly, reports acknowledged delivery, and shuts down only its own provider. It wraps explicitly named methods on caller-owned instances, supports synchronous/asynchronous calls, and records an exception's type and, on the durable path, its message, never its arguments or stack. It does not install global monkey patches; only `init()` does.
 
 A wrapped call records no arguments or results by default. To record them, pass explicit extractors: `wrap_callable(..., payloads=(input_fn, output_fn))` or `instrument(instance, operations, payloads={"method": (input_fn, output_fn)})`. `input_fn(*args, **kwargs)` and `output_fn(result)` return the plain data to record (the capture rules above apply: built-in JSON-like types only, secret field names redacted, size bounded); either may be `None`. Extractors run on the durable path (`/api/v1/traces`) only, never on the local route, which stays metadata-only. An extractor that raises is ignored. A call that raises has its input and its error payload, and no output. The example agents keep their extractors in `<agent>/telemetry.py` (`tool_task_agent`, `rag_agent`).
 

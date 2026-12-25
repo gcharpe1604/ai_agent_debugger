@@ -2,6 +2,18 @@
 
 Versions of [`ai-agent-debugger-sdk`](https://pypi.org/project/ai-agent-debugger-sdk/).
 
+## Unreleased
+
+### Added
+
+- `init()`: traces LangChain, LangGraph, OpenAI and Anthropic with one call. Install the matching extra: `langchain`, `openai`, `anthropic` or `all`. **Prompts, answers and tool data are sent by default**; `CaptureConfig(capture_inputs=False, capture_outputs=False)` turns them off.
+- `Debugger.flush(timeout)` and `Debugger.shutdown()`. Neither stops a provider that belongs to your application.
+- `DurableSpanExporter` reads OpenInference and OpenTelemetry `gen_ai.*` spans: step type, model, provider, tokens, input and output.
+
+### Changed
+
+- **Raw attributes of OpenInference and `gen_ai.*` spans are now filtered.** 0.1.1 sent all of them. Now only identifiers, names and counts on a fixed list are sent, and content goes into the input and output payloads, under `CaptureConfig`. This affects you if you already sent such spans through `DurableSpanExporter`. Other spans are unchanged.
+
 ## 0.1.1
 
 **Check before you upgrade: exception text is now sent by default.** When a traced call or block raises, `TraceSession` sends the exception's own message, which can contain sensitive data (a rejected value, a URL with a token). Redaction goes by field name and does not search inside that text. To turn it off:
