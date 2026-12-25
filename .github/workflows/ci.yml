@@ -26,6 +26,15 @@ jobs:
       - run: >
           uv run --python ${{ matrix.python }} --project sdk/python --locked --extra test
           python -B -m pytest -q -p no:cacheprovider sdk/python/tests
+      # These locks record the version of the SDK in sdk/python: a version bump
+      # breaks `uv run --locked` in them until each one is relocked.
+      - name: Example agents' locks match the SDK
+        run: |
+          failed=0
+          for agent in tool_task_agent rag_agent research_planning_agent langgraph_workflow_agent; do
+            uv lock --check --directory "examples/$agent" || { echo "::error::examples/$agent/uv.lock is out of date"; failed=1; }
+          done
+          exit "$failed"
 
   integration:
     name: Backend + SDK integration
