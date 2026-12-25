@@ -17,7 +17,7 @@ The exception's type is still sent.
 
 ### Changed
 
-- With an endpoint ending in `/api/v1/traces`, the recorded message is `str(error)`, cut to 4,096 characters. 0.1.0 sent `<Type> during <span name>`; that text is still used when `str(error)` fails or is blank, and with `capture_errors=False`. A message that was cut is marked `truncated`. The loopback-only local route never receives the message. Stack traces are still never sent, and the exception still reaches your code unchanged.
+- With an endpoint ending in `/api/v1/traces`, the recorded message is `str(error)`, cut to 4,096 characters. 0.1.0 sent `<Type> during <span name>`; that text is still used when `str(error)` fails or is blank. With `capture_errors=False` no message is sent at all, only the exception's type. A message that was cut is marked `truncated`. The loopback-only local route never receives the message. Stack traces are still never sent, and the exception still reaches your code unchanged.
 - HTTP 429, 502 and 504 are retried like 503: up to 3 times, after 1, 2 and 4 s. Before, those batches were dropped at once. A failed connection is still dropped at once.
 
 ## 0.1.0
