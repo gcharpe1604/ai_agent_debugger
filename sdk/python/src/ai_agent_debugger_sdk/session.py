@@ -13,9 +13,11 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import Status, StatusCode, format_span_id, format_trace_id
 
 from .capture import CaptureConfig
-from .durable import DURABLE_PATH, DurableSpanExporter
+from .durable import DURABLE_PATH, ERROR_TRUNCATED, DurableSpanExporter
 from .span import SpanHandle
 from .transport import HttpSpanExporter, LOCAL_ENDPOINT
+
+MAX_ERROR_MESSAGE = 4096  # characters of str(error) kept on the durable path
 
 
 class TraceSession:
@@ -32,6 +34,13 @@ class TraceSession:
     float, bool, None) to record for that call; either may be None. They run
     on the durable path only. On the local route nothing is recorded. An
     extractor that raises is ignored; the wrapped call is not affected.
+
+    A call or block that raises records the exception's type and, on the
+    durable path, its message: `str(error)`, cut to 4,096 characters. That text
+    can hold sensitive data, and redaction by field name does not look inside
+    it: `CaptureConfig(capture_errors=False)` turns it off. The local route
+    gets the exception's type and the span's name only. Stack traces are never
+    recorded, and the exception itself propagates unchanged.
     """
 
     def __init__(self, service_name, *, model=None, provider=None, endpoint=None, local_dependencies=False, execution_mode="live", capture=None):
@@ -57,9 +66,10 @@ class TraceSession:
     def __enter__(self):
         if not self.endpoint:
             return self
-        if urlsplit(self.endpoint).path == DURABLE_PATH:
+        # Payloads and exception messages: durable path only, never the local route.
+        self._record_payloads = urlsplit(self.endpoint).path == DURABLE_PATH
+        if self._record_payloads:
             self.exporter = DurableSpanExporter(self.endpoint, self.capture)
-            self._record_payloads = True
         else:
             self.exporter = HttpSpanExporter(self.endpoint)
         self.provider = TracerProvider(resource=Resource.create({"service.name": self.service_name}))
@@ -82,7 +92,7 @@ class TraceSession:
         try:
             self._root_context.__exit__(kind, error, traceback)
             flushed = self.provider.force_flush(timeout_millis=10000)
-            # The durable exporter may still be retrying a 503 on its own thread.
+            # The durable exporter may still be retrying a request on its own thread.
             flushed = self.exporter.force_flush(timeout_millis=10000) and flushed
             delivered = flushed and not self.exporter.failures
             print(f"Trace {self.trace_id}: {'exported' if delivered else 'delivery failed'} ({self.exporter.exported_spans} acknowledged spans)", file=sys.stderr)
@@ -98,12 +108,27 @@ class TraceSession:
             span.set_attribute(key, value)
         return span
 
-    @staticmethod
-    def _end(span, name, error=None):
+    def _error_message(self, error, name):
+        """(message, cut) for the exception event."""
+        fallback = f"{type(error).__name__} during {name}"
+        if not self._record_payloads or (self.capture is not None and not self.capture.capture_errors):
+            return fallback, False
+        try:
+            text = str(error)  # may run the application's own __str__
+        except Exception:
+            return fallback, False
+        if type(text) is not str or not text.strip():
+            return fallback, False
+        return text[:MAX_ERROR_MESSAGE], len(text) > MAX_ERROR_MESSAGE
+
+    def _end(self, span, name, error=None):
         if error is not None:
             span.set_status(Status(StatusCode.ERROR))
-            # Preserve failure type without exporting credentials, prompts or stacks.
-            span.add_event("exception", {"exception.type": type(error).__name__, "exception.message": f"{type(error).__name__} during {name}"})
+            message, cut = self._error_message(error, name)
+            attributes = {"exception.type": type(error).__name__, "exception.message": message}
+            if cut:
+                attributes[ERROR_TRUNCATED] = True
+            span.add_event("exception", attributes)
         elif span.status.status_code == StatusCode.UNSET:
             span.set_status(Status(StatusCode.OK))
         span.end()

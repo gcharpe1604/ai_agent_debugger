@@ -12,14 +12,14 @@ Install the SDK from PyPI: `pip install ai-agent-debugger-sdk` (contributors: se
 
 | Area | Status |
 |---|---|
-| Python SDK on OpenTelemetry | Implemented. Batched export of ended spans to `POST /api/v1/traces` with a bearer API key; input and output payloads are redacted and size-limited |
+| Python SDK on OpenTelemetry | Implemented. Batched export of ended spans to `POST /api/v1/traces` with a bearer API key; input, output and error payloads are size-limited, and secret-named fields are redacted |
 | Ingest API → Kafka → trace writer → ClickHouse | Implemented. The API answers 202 only after Kafka acknowledges every span; the trace writer inserts batches into ClickHouse and commits offsets after the insert; invalid messages go to a dead-letter topic |
 | Read API | Implemented. Run list, run tree rebuilt from parent IDs (missing parents, multiple roots, cycles and conflicting versions are flagged), span detail with payloads |
+| AI investigator | Implemented and in production. A model reads one run through bounded, read-only tools; code then checks every cited span and quote against what the model read and drops claims that fail. Findings are suspicions with evidence, not proven root causes. One investigation at a time, with daily caps |
 | Accounts | Implemented. PostgreSQL `users` table (Alembic) with argon2id password hashes and SHA-256 API key hashes; signed-cookie sessions for the UI; one project per user |
-| React UI | Implemented. Landing page, sign-up and sign-in, Dashboard, Tracing list, trace view (tree, timeline, span inspector), Settings with API key rotation |
+| React UI | Implemented. Landing page, sign-up and sign-in, Dashboard, Tracing list, trace view (tree, timeline, span inspector, Investigation panel), Settings with API key rotation |
 | Docs site | Implemented. Astro Starlight, served at [`/docs/`](https://ai-agent-debugger.duckdns.org/docs/) |
 | Deployment | Docker Compose (`compose.prod.yaml`) with Caddy for HTTPS on one Vultr VM. See [`docs/deployment.md`](./docs/deployment.md) |
-| AI investigator | No investigator API or UI on `main`. Its development is on the `feat/investigator` branch, outside the OJT scope |
 
 Details and next steps: [`docs/handoff.md`](./docs/handoff.md).
 
@@ -32,9 +32,9 @@ Details and next steps: [`docs/handoff.md`](./docs/handoff.md).
 
 The four agents in `examples/` (tool task, RAG, research planning, LangGraph workflow) run against either. `examples/refund-agent` is legacy and excluded.
 
-## Target architecture
+## Architecture
 
-SDK (OpenTelemetry) -> FastAPI -> Kafka -> trace writer -> ClickHouse for telemetry, PostgreSQL for projects, keys and analysis results, a React UI, and one controlled LLM investigator whose findings are checked against recorded trace evidence. Replay and counterfactual debugging are future scope. See [`docs/HLD.md`](./docs/HLD.md) and [`docs/ARCHITECTURE_UPDATE_NOTES.md`](./docs/ARCHITECTURE_UPDATE_NOTES.md).
+SDK (OpenTelemetry) -> FastAPI -> Kafka -> trace writer -> ClickHouse for telemetry, PostgreSQL for accounts, API key hashes and investigation results, a React UI, and one controlled LLM investigator whose findings are checked against recorded trace evidence. Replay and counterfactual debugging are future scope. See [`docs/HLD.md`](./docs/HLD.md) and [`docs/ARCHITECTURE_UPDATE_NOTES.md`](./docs/ARCHITECTURE_UPDATE_NOTES.md).
 
 * **Backend:** Python, FastAPI
 * **Instrumentation:** OpenTelemetry Python SDK

@@ -3,6 +3,7 @@
 Spans come from a real provider. HTTP goes to a stub server on loopback only.
 """
 
+import asyncio
 import json
 import logging
 import threading
@@ -346,7 +347,7 @@ def test_unreachable_collector_is_a_failure_and_never_raises():
     assert (exporter.failures, exporter.dropped_spans, exporter.retries) == (1, 1, 0)
 
 
-# --- retry on 503 ---------------------------------------------------------
+# --- retry on 429, 502, 503 and 504 ---------------------------------------------------------
 
 
 @pytest.fixture
@@ -398,7 +399,30 @@ def test_backoff_grows_between_retries(collector, fast_retries):
     assert gaps[2] > gaps[0]
 
 
-@pytest.mark.parametrize("status", [413, 422, 400, 500, 502], ids=str)
+@pytest.mark.parametrize("status", [429, 502, 504], ids=str)
+def test_gateway_errors_are_retried_like_a_503_until_accepted(collector, fast_retries, status):
+    collector.script = [status, status]
+    exporter = DurableSpanExporter(endpoint(collector))
+    assert exporter.export(finished_spans(2)) is SpanExportResult.FAILURE  # pending, not delivered yet
+    assert exporter.force_flush(timeout_millis=5000) is True
+    assert (exporter.exported_spans, exporter.failures, exporter.dropped_spans, exporter.retries) == (2, 0, 0, 2)
+    bodies = [body for _, _, body in collector.requests]
+    assert len(bodies) == 3 and len(set(bodies)) == 1
+
+
+@pytest.mark.parametrize("status", [429, 502, 504], ids=str)
+def test_gateway_errors_are_dropped_and_counted_after_three_retries(collector, fast_retries, status):
+    collector.status = status
+    exporter = DurableSpanExporter(endpoint(collector))
+    assert exporter.export(finished_spans(2)) is SpanExportResult.FAILURE
+    assert exporter.force_flush(timeout_millis=5000) is True
+    assert (exporter.exported_spans, exporter.failures, exporter.dropped_spans, exporter.retries) == (0, 1, 2, 3)
+    time.sleep(0.3)
+    assert len(collector.requests) == 4  # first attempt + 3 retries, then no more
+
+
+# 401 has its own test below: it also logs a warning.
+@pytest.mark.parametrize("status", [413, 422, 400, 500], ids=str)
 def test_other_rejections_are_dropped_at_once_and_never_retried(collector, fast_retries, status):
     collector.status = status
     exporter = DurableSpanExporter(endpoint(collector))
@@ -551,7 +575,7 @@ def test_trace_session_picks_the_exporter_from_the_endpoint_path(collector):
     endpoint = f"http://127.0.0.1:{collector.server_port}/api/v1/traces"
 
     def failing():
-        raise ValueError(SECRET)
+        raise ValueError("card declined")
 
     with pytest.raises(ValueError):
         with TraceSession("agent", endpoint=endpoint, execution_mode="controlled") as session:
@@ -562,10 +586,8 @@ def test_trace_session_picks_the_exporter_from_the_endpoint_path(collector):
     root = next(span for span in spans if span["name"] == "agent")
     assert root["execution_mode"] == "controlled"
     assert tool["error_type"] == "ValueError" and tool["error_state"] == "captured"
-    # TraceSession records the exception type and operation, not its message.
-    assert json.loads(tool["error_payload"]) == {"type": "ValueError", "message": "ValueError during pay"}
+    assert json.loads(tool["error_payload"]) == {"type": "ValueError", "message": "card declined"}
     assert (tool["input_state"], tool["output_state"]) == ("unavailable", "unavailable")
-    assert all(SECRET not in body.decode() for _, _, body in collector.requests)
 
 
 def test_trace_session_waits_for_a_pending_retry_when_the_run_ends(collector, fast_retries, capsys):
@@ -584,15 +606,130 @@ def test_trace_session_still_uses_the_local_exporter_for_the_local_route():
         assert type(session.exporter) is HttpSpanExporter
 
 
-# --- TraceSession explicit payloads ---------------------------------------
-
-
 def session_spans(collector):
     return {
         span["name"]: span
         for _, _, body in collector.requests
         for span in json.loads(body)["spans"]
     }
+
+
+# --- TraceSession exception messages --------------------------------------
+
+
+def fail_in_sync_method(session, error):
+    class Tools:
+        def pay(self):
+            raise error
+
+    session.instrument(Tools(), {"pay": ("tool", "pay")}).pay()
+
+
+def fail_in_async_method(session, error):
+    class Tools:
+        async def pay(self):
+            raise error
+
+    asyncio.run(session.instrument(Tools(), {"pay": ("tool", "pay")}).pay())
+
+
+def fail_in_awaited_result(session, error):
+    async def call():
+        raise error
+
+    # A plain def: the SDK learns that the call is async only from its result.
+    asyncio.run(session.wrap_callable(lambda: call(), "tool", "pay")())
+
+
+def fail_in_operation(session, error):
+    with session.operation("tool", "pay"):
+        raise error
+
+
+every_failing_call = pytest.mark.parametrize(
+    "fail",
+    [fail_in_sync_method, fail_in_async_method, fail_in_awaited_result, fail_in_operation],
+    ids=["sync", "async", "awaited-result", "operation"],
+)
+
+
+def failed_span(collector, fail, error, **options):
+    """Run `fail` in a session and return its span. The caller must get the same exception object."""
+    with TraceSession("agent", endpoint=endpoint(collector), **options) as session:
+        with pytest.raises(type(error)) as caught:
+            fail(session, error)
+    assert caught.value is error
+    return session_spans(collector)["pay"]
+
+
+@every_failing_call
+def test_trace_session_stores_the_real_exception_message(collector, fail):
+    span = failed_span(collector, fail, ValueError("card declined"))
+    assert (span["status"]["code"], span["error_type"], span["error_state"]) == ("ERROR", "ValueError", "captured")
+    assert json.loads(span["error_payload"]) == {"type": "ValueError", "message": "card declined"}
+    (event,) = span["events"]
+    assert event["attributes"] == {"exception.type": "ValueError", "exception.message": "card declined"}
+    bodies = "".join(body.decode() for _, _, body in collector.requests)
+    assert "Traceback" not in bodies and "stacktrace" not in bodies
+
+
+def test_trace_session_message_is_cut_at_4096_characters_and_says_so(collector):
+    span = failed_span(collector, fail_in_operation, ValueError("x" * 10_000))
+    assert json.loads(span["error_payload"])["message"] == "x" * 4096
+    assert span["error_state"] == "truncated"
+    # The flag behind the state stays inside the SDK.
+    assert set(span["events"][0]["attributes"]) == {"exception.type", "exception.message"}
+
+
+def test_trace_session_message_of_exactly_4096_characters_is_whole(collector):
+    span = failed_span(collector, fail_in_operation, ValueError("x" * 4096))
+    assert json.loads(span["error_payload"])["message"] == "x" * 4096
+    assert span["error_state"] == "captured"
+
+
+class BrokenMessage(Exception):
+    def __str__(self):
+        raise RuntimeError(SECRET)
+
+
+class NotAString(Exception):
+    def __str__(self):
+        return 7
+
+
+@pytest.mark.parametrize(
+    "error", [BrokenMessage(), NotAString(), ValueError(), ValueError(" \n\t")], ids=["raises", "not-a-str", "empty", "blank"]
+)
+def test_trace_session_falls_back_to_the_type_and_span_name(collector, error):
+    span = failed_span(collector, fail_in_operation, error)
+    kind = type(error).__name__
+    assert json.loads(span["error_payload"]) == {"type": kind, "message": f"{kind} during pay"}
+    assert span["error_state"] == "captured"
+    assert all(SECRET not in body.decode() for _, _, body in collector.requests)
+
+
+@every_failing_call
+def test_trace_session_with_error_capture_off_sends_the_message_nowhere(collector, fail):
+    span = failed_span(collector, fail, ValueError(SECRET), capture=CaptureConfig(capture_errors=False))
+    assert (span["error_state"], span["error_payload"], span["error_type"]) == ("disabled", "", "ValueError")
+    assert "exception.message" not in span["events"][0]["attributes"]
+    assert not span["status"].get("description")
+    assert all(SECRET not in body.decode() for _, _, body in collector.requests)
+
+
+@every_failing_call
+def test_trace_session_never_sends_the_message_on_the_local_route(collector, fail):
+    local = f"http://127.0.0.1:{collector.server_port}/api/v1/local/traces"
+    with TraceSession("agent", endpoint=local) as session:
+        with pytest.raises(ValueError):
+            fail(session, ValueError(SECRET))
+    assert [path for path, _, _ in collector.requests] == ["/api/v1/local/traces"]
+    span = session_spans(collector)["pay"]
+    assert span["events"][0]["attributes"] == {"exception.type": "ValueError", "exception.message": "ValueError during pay"}
+    assert all(SECRET not in body.decode() for _, _, body in collector.requests)
+
+
+# --- TraceSession explicit payloads ---------------------------------------
 
 
 def test_trace_session_records_explicit_payloads_on_the_durable_path(collector):

@@ -7,4 +7,4 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"detail": ...}`. Validatio
 
 ## Retries
 
-For `POST /api/v1/traces`, only `503` (buffer unavailable, with `Retry-After`) is worth retrying, and then the whole batch. The SDK retries a `503` 3 times (after 1, 2 and 4 s); `401`, `413`, `422`, other errors and connection failures drop the batch at once. Every status is listed under [Ingest](/docs/api/ingest/#responses).
+For `POST /api/v1/traces`, the API's own `503` (buffer unavailable, with `Retry-After`) is worth retrying, and then the whole batch. So is a `429`, `502` or `504` from a proxy in front of the API. Sending a batch twice is safe: identical spans show up once. The SDK retries these four up to 3 times (after 1, 2 and 4 s); `401`, `413`, `422`, other errors and connection failures drop the batch at once. Every status is listed under [Ingest](/docs/api/ingest/#responses).

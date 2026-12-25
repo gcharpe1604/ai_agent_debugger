@@ -1,0 +1,37 @@
+---
+title: Investigation
+description: Let a model read one run and point at the steps worth checking, with quotes from the trace.
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+An investigation is a model reading one recorded run to say what went wrong and where. It only reads the trace: it does not run your agent, change anything, or see your code.
+
+## Start one
+
+Open a run and select **Investigate** in its header. The panel beside the trace shows the result when it is ready, usually in less than 90 seconds (the time limit for the model's work). **Run again** starts a new one.
+
+The parts of the trace it reads, including recorded inputs and outputs, are sent to the model provider set on the server. On your own server the default, `INVESTIGATOR_PROVIDER=scripted`, calls no model and never reports a finding.
+
+## What a finding shows
+
+- **What happened**, in a sentence or two.
+- **Where**: the step it is about. Select it to open that step.
+- **Proof**: the recorded fields behind the claim, such as a status or an exact quote from an input, output or error. Select one to see it in the trace.
+
+Other findings are listed under the first one. **Details** shows the model, what it read, what it could not check, and which of its claims were rejected.
+
+Before you see a finding, code checks its evidence: each cited step must be one the model actually read, and each quote must match the recorded text. A claim that fails is dropped.
+
+<Aside type="caution">
+A finding is a suspicion with quotes, not a proven root cause. The check shows that the quoted text is in the trace. It does not show that the explanation is right. Read the proof before you change your code.
+</Aside>
+
+## When there is no finding
+
+- **“Not enough recorded data to say what went wrong.”** The model could not support a claim, or every claim it made failed the check. This does not mean the run was fine. The usual fix is to [record inputs and outputs](/docs/sdk/trace-session/#recording-inputs-and-outputs) for the steps that matter, then run the agent and the investigation again.
+- **“No problems found in this run.”** The model found nothing wrong in what it read. That does not establish that the answer was correct.
+
+A failed step that a later retry fixed is reported, if at all, as a recovered retry and not as a failure.
+
+One investigation runs at a time, and there are daily caps; see [Limits](/docs/limits/#investigations).

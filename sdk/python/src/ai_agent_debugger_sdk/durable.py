@@ -5,10 +5,11 @@ sends payloads: the capture attributes SpanHandle writes (`debugger.input`,
 `debugger.output` and their flags) become `input_*` / `output_*` payload fields
 with a state, and the first exception event becomes the error payload.
 
-Policy is docs/proposals/clickhouse-span-record.md §9 (user decision
-2026-11-16). The API key (`api_key=` or AGENT_DEBUGGER_API_KEY) is sent as
-`Authorization: Bearer <key>` and never logged. Plain http is accepted for
-loopback hosts only, so a key leaves the machine only over https.
+Policy is docs/proposals/clickhouse-span-record.md §9 (user decisions
+2026-11-16 and 2026-12-25). The API key (`api_key=` or
+AGENT_DEBUGGER_API_KEY) is sent as `Authorization: Bearer <key>` and never
+logged. Plain http is accepted for loopback hosts only, so a key leaves the
+machine only over https.
 """
 
 import http.client
@@ -37,7 +38,10 @@ EVENT_BUDGET = 32 * 1024
 MAX_EVENTS = 32
 MAX_STRING = 1024
 MAX_LIST_ITEMS = 32
-# Seconds waited before each retry of a 503: three retries, doubling.
+# Worth sending again: 503 is the ingest's "buffer unavailable"; a proxy in front
+# of it answers 429, 502 or 504. A batch that did arrive is deduplicated.
+RETRY_STATUSES = frozenset({429, 502, 503, 504})
+# Seconds waited before each retry: three retries, doubling.
 RETRY_DELAYS = (1.0, 2.0, 4.0)
 # Requests that may wait for a retry at once; each body is at most 4 MiB.
 MAX_PENDING_RETRIES = 8
@@ -52,6 +56,9 @@ _CAPTURE_KEYS = frozenset(
     for kind in ("input", "output")
     for suffix in ("", ".disabled", ".capture_error", *(f".{flag}" for flag in _FLAGS))
 )
+# Set on an exception event whose message TraceSession cut. It becomes the error
+# state `truncated` and is not sent.
+ERROR_TRUNCATED = "debugger.error.truncated"
 _SKIP = object()
 _logger = logging.getLogger(__name__)
 _DELIVERED, _RETRY, _REJECTED = "delivered", "retry", "rejected"
@@ -102,7 +109,8 @@ def _error(span, capture):
         )
     except Exception:
         return "unavailable", "", error_type
-    state = "truncated" if captured.truncated else "redacted" if captured.redacted else "captured"
+    cut = captured.truncated or attributes.get(ERROR_TRUNCATED) is True
+    state = "truncated" if cut else "redacted" if captured.redacted else "captured"
     return state, captured.text, error_type
 
 
@@ -193,7 +201,7 @@ def encode_span(span, capture):
         attributes["debugger.export.dropped_attributes"] = dropped
     record["attributes"] = attributes
 
-    hidden = {"exception.stacktrace"} | (set() if capture.capture_errors else {"exception.message"})
+    hidden = {"exception.stacktrace", ERROR_TRUNCATED} | (set() if capture.capture_errors else {"exception.message"})
     events, budget = [], EVENT_BUDGET
     for event in span.events[:MAX_EVENTS]:
         name = _text(event.name, 128) or "event"
@@ -230,13 +238,14 @@ class DurableSpanExporter(SpanExporter):
     payload and the secret field names applied to attribute keys. Input and
     output payloads were already bounded and redacted when they were recorded.
 
-    Delivery: `export` makes one attempt on the calling thread. A 503 (the
-    ingest could not buffer the batch) hands the request to this exporter's own
-    daemon thread, which resends it after each of RETRY_DELAYS and then drops
-    it. Every other failure is dropped at once: a 413 or 422 fails the same way
-    again. A 401 (no key, or a key the server does not know) logs one warning
-    per exporter and drops the batch; it is never retried. `export` never waits
-    for a backoff. Counters: `exported_spans`
+    Delivery: `export` makes one attempt on the calling thread. A 429, 502, 503
+    or 504 (RETRY_STATUSES) hands the request to this exporter's own daemon
+    thread, which resends it after each of RETRY_DELAYS and then drops it. Every
+    other failure is dropped at once: a 413 or 422 fails the same way again, and
+    retrying a failed connection would hold up the end of every TraceSession run
+    while the server is down. A 401 (no key, or a key the server does not know)
+    logs one warning per exporter and drops the batch; it is never retried.
+    `export` never waits for a backoff. Counters: `exported_spans`
     (acknowledged), `retries`, `failures` (requests given up) and
     `dropped_spans`. `force_flush` waits for pending retries up to its timeout;
     `shutdown` gives them up.
@@ -354,7 +363,7 @@ class DurableSpanExporter(SpanExporter):
             connection.request("POST", self.path, body=body, headers=self._headers)
             response = connection.getresponse()
             answer = response.read(65537)
-            if response.status == 503:
+            if response.status in RETRY_STATUSES:
                 return _RETRY
             if response.status == 401:
                 self._warn_unauthorized()

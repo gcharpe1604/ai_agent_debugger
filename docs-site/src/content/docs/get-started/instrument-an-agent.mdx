@@ -168,7 +168,7 @@ With `AsyncOpenAI` the same `instrument` call works; `await client.chat.completi
 `step_id` and `attempt` are passed on to your method, so its signature must accept them (`*, step_id, attempt` above).
 </Aside>
 
-Attempt 1 raises `TimeoutError`, so its span is marked as an error with an exception event (the type only, never a stack trace). The loop catches it and attempt 2 succeeds. The app counts this as a **recovered retry**: the run stays **Completed**. See [Errors and recovered retries](/docs/concepts/errors-and-retries/).
+Attempt 1 raises `TimeoutError`, so its span is marked as an error with the exception's type and message (never a stack trace). The loop catches it and attempt 2 succeeds. The app counts this as a **recovered retry**: the run stays **Completed**. See [Errors and recovered retries](/docs/concepts/errors-and-retries/).
 
 ### Plain functions: `wrap_callable`
 
@@ -192,7 +192,7 @@ For a function that is not a method, `tracing.wrap_callable(function, type, name
 
 3. Select a model span. **Input** shows the messages you recorded, and **Output** shows the answer and the token usage.
 
-4. Select lookup attempt 1. **Errors** shows `TimeoutError`. Attempt 2 has the same step and the next attempt number, which is how the app knows the step recovered.
+4. Select lookup attempt 1. **Errors** shows `TimeoutError` and its message, “order service did not answer”. Attempt 2 has the same step and the next attempt number, which is how the app knows the step recovered.
 
 </Steps>
 

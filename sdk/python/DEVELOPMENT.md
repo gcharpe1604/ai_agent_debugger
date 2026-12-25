@@ -107,7 +107,7 @@ construction; it is a developer configuration error.
 | Option | Default | Accepted values |
 |---|---|---|
 | `capture_inputs` / `capture_outputs` | `True` | Exact booleans |
-| `capture_errors` | `True` | Exact boolean; used by the durable exporter only |
+| `capture_errors` | `True` | Exact boolean; exception messages, on the durable path only |
 | `max_payload_bytes` | 16,384 | Integer, 64–131,072 |
 | `max_depth` | 8 | Integer, 0–32; root is depth 0 |
 | `max_nodes` | 512 | Integer, 1–10,000; total visited values, including root |
@@ -117,9 +117,11 @@ Capture accepts only exact built-in `None`, booleans, strings, integers, finite
 floats, dictionaries, lists and tuples. Tuples become JSON arrays. It does not
 call application `str()`, `repr()`, iteration methods, property accessors or
 custom JSON encoders. Subclasses and other objects (including bytes, sets,
-datetimes and model objects) become `"[unsupported]"`. Non-string dictionary
-keys are omitted. NaN and infinity are unsupported. Convert domain objects to
-plain data explicitly in application code if their contents should be captured.
+datetimes and model objects) become `"[unsupported]"`. Only an
+exception's message is read with `str(error)`, by `TraceSession` (see Durable
+export). Non-string dictionary keys are omitted. NaN and infinity are
+unsupported. Convert domain objects to plain data explicitly in application
+code if their contents should be captured.
 
 Secret fields are redacted recursively, including inside arrays, before their
 values are inspected. Matching ignores case and punctuation; dotted attribute
@@ -155,12 +157,13 @@ swallowed. No guarantee is made for a faulty custom host provider/processor.
 
 ### Scope of redaction
 
-Field-name redaction is not content scanning. Secrets embedded in prose or
-stored under an unrecognized field name can remain. Disable capture or supply
-appropriate secret field names for sensitive data. The SDK does not sanitize
-OpenTelemetry's automatic exception messages/stack traces, application-created
-events or writes made directly to the underlying OTel span. Host exporters can
-still emit those fields. This preserves existing OTel event/status behavior.
+Field-name redaction is not content scanning. Secrets embedded in prose,
+exception messages included, or stored under an unrecognized field name can
+remain. Disable capture or supply appropriate secret field names for sensitive
+data. The SDK does not sanitize OpenTelemetry's automatic exception
+messages/stack traces, application-created events or writes made directly to
+the underlying OTel span. Host exporters can still emit those fields. This
+preserves existing OTel event/status behavior.
 
 ## Durable export (protocol "1")
 
@@ -180,8 +183,8 @@ debugger = Debugger("my-agent", capture=capture, tracer_provider=provider)
 
 The endpoint must be `/api/v1/traces`; `https` is required unless the host is
 loopback. `TraceSession` picks this exporter when its endpoint has that path
-and accepts the same `capture=` option; its wrapped calls still record no
-arguments or results.
+and accepts the same `capture=` option; its wrapped calls record no arguments
+or results unless given `payloads=` extractors.
 
 Each exported span carries three payloads, each with its own state:
 
@@ -201,21 +204,31 @@ The error payload is `{"type", "message"}` from the first exception event. A
 stack trace is never exported. With `capture_errors=False` the exception
 message and the status description are not exported either.
 
+`TraceSession` records the message as `str(error)`, cut to 4,096 characters
+(the state is then `truncated`). It uses `"<Type> during <span name>"` instead
+when `str(error)` raises or is blank, when `capture_errors` is off, and always
+on the local route, which must never receive the real message. Exception text
+can contain sensitive data, and name-based redaction does not search inside
+it; `CaptureConfig(capture_errors=False)` turns it off.
+
 Attribute keys that match a secret field name are exported as `"[redacted]"`.
 Per span, attributes and events are each limited to 32 KiB; attributes past
 that are dropped and counted in `debugger.export.dropped_attributes`.
 
-Delivery: `export` makes one attempt on the calling thread. An HTTP 503 is
-retried up to 3 times with exponential backoff (1 s, 2 s, 4 s) on the
-exporter's own daemon thread, then dropped. A 413, a 422, any other status and
-a connection error are dropped at once and never retried. `export` never waits
-for a backoff. `force_flush(timeout_millis)` waits for pending retries up to
-its timeout (`TraceSession` calls it once, with 10 s, when the run ends);
-`shutdown()` gives them up. Counters: `exported_spans`, `retries`, `failures`
-and `dropped_spans`. Use `BatchSpanProcessor`, as above: with
-`SimpleSpanProcessor` the first attempt runs on the thread that ends the span.
+Delivery: `export` makes one attempt on the calling thread. HTTP 429, 502, 503
+and 504 are retried up to 3 times with exponential backoff (1 s, 2 s, 4 s) on
+the exporter's own daemon thread, then dropped. A 401, a 413, a 422, any other
+status and a connection error are dropped at once and never retried (retrying a
+failed connection would delay the end of every run by up to 10 s while the
+server is down). `export` never waits for a backoff.
+`force_flush(timeout_millis)` waits for pending retries up to its timeout
+(`TraceSession` calls it once, with 10 s, when the run ends); `shutdown()`
+gives them up. Counters: `exported_spans`, `retries`, `failures` and
+`dropped_spans`. Use `BatchSpanProcessor`, as above: with `SimpleSpanProcessor`
+the first attempt runs on the thread that ends the span.
 
-This policy is a user decision of 2026-11-16:
+This policy is a user decision of 2026-11-16, with the retried statuses and the
+real exception message decided on 2026-12-25:
 `docs/proposals/clickhouse-span-record.md` §9.
 
 ## Tests and demo
@@ -238,8 +251,8 @@ tracing side effects; running it directly executes `main()`.
 
 ## CLI-owned live runs
 
-`TraceSession` reads `AGENT_DEBUGGER_ENDPOINT`; unset means no export or method wrapping. On the durable path (`/api/v1/traces`) the exporter sends `Authorization: Bearer <key>` from `AGENT_DEBUGGER_API_KEY` (or `DurableSpanExporter(..., api_key=...)`); the key is never logged. A 401 drops the batch and logs one warning per exporter; it is never retried. It owns a private OTel provider and bounded BatchSpanProcessor, ends and flushes the run explicitly, reports acknowledged delivery, and shuts down only its own provider. It wraps explicitly named methods on caller-owned instances, supports synchronous/asynchronous calls, and records exceptions without arguments, prompts or stacks. It does not install global monkey patches.
+`TraceSession` reads `AGENT_DEBUGGER_ENDPOINT`; unset means no export or method wrapping. On the durable path (`/api/v1/traces`) the exporter sends `Authorization: Bearer <key>` from `AGENT_DEBUGGER_API_KEY` (or `DurableSpanExporter(..., api_key=...)`); the key is never logged. A 401 drops the batch and logs one warning per exporter; it is never retried. It owns a private OTel provider and bounded BatchSpanProcessor, ends and flushes the run explicitly, reports acknowledged delivery, and shuts down only its own provider. It wraps explicitly named methods on caller-owned instances, supports synchronous/asynchronous calls, and records an exception's type and, on the durable path, its message, never its arguments or stack. It does not install global monkey patches.
 
-A wrapped call records no arguments or results by default. To record them, pass explicit extractors: `wrap_callable(..., payloads=(input_fn, output_fn))` or `instrument(instance, operations, payloads={"method": (input_fn, output_fn)})`. `input_fn(*args, **kwargs)` and `output_fn(result)` return the plain data to record (the capture rules above apply: built-in JSON-like types only, secret field names redacted, size bounded); either may be `None`. Extractors run on the durable path (`/api/v1/traces`) only, never on the local route, which stays metadata-only. An extractor that raises is ignored. A call that raises has its input and its error type, and no output. The example agents keep their extractors in `<agent>/telemetry.py` (`tool_task_agent`, `rag_agent`).
+A wrapped call records no arguments or results by default. To record them, pass explicit extractors: `wrap_callable(..., payloads=(input_fn, output_fn))` or `instrument(instance, operations, payloads={"method": (input_fn, output_fn)})`. `input_fn(*args, **kwargs)` and `output_fn(result)` return the plain data to record (the capture rules above apply: built-in JSON-like types only, secret field names redacted, size bounded); either may be `None`. Extractors run on the durable path (`/api/v1/traces`) only, never on the local route, which stays metadata-only. An extractor that raises is ignored. A call that raises has its input and its error payload, and no output. The example agents keep their extractors in `<agent>/telemetry.py` (`tool_task_agent`, `rag_agent`).
 
 The repository's four agent CLIs use `TraceSession.local(...)` for both `ask` and `run SCENARIO`. This explicit helper defaults to the existing loopback capture endpoint; `AGENT_DEBUGGER_ENDPOINT` overrides it and an empty value disables it. Live-model and controlled execution modes are recorded separately; controlled methods are custom operations, not model/API calls. They label their existing local dependencies explicitly. General `TraceSession(...)`, `Debugger` and caller-supplied provider semantics are unchanged. Direct Python users must open a session and instrument their calls explicitly; importing an agent does not install global tracing.
