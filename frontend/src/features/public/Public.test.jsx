@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import page from '../../../index.html?raw'
 import App from '../../app/App.jsx'
 import FixtureApp from '../../test/FixtureApp.jsx'
@@ -110,7 +111,7 @@ describe('public routes', () => {
     const titles = [...document.querySelectorAll('main > section')].map(section => section.getAttribute('aria-label') || document.getElementById(section.getAttribute('aria-labelledby')).textContent)
     expect(titles).toEqual([
       'Every step.On the record.', 'Two refunds. Same answer. One never happened.', 'Scrub through the recorded refund run', 'From run to root cause.',
-      'No errors. Wrong answer.One error. No failure.', 'Measured on 12 scenarios.', 'Up and running in four steps.', 'Built so your agent never waits.', 'Find the step that broke.',
+      'No errors. Wrong answer.One error. No failure.', 'Measured on 16 scenarios.', 'Up and running in four steps.', 'Built so your agent never waits.', 'Find the step that broke.',
     ])
   })
 
@@ -252,26 +253,39 @@ describe('public routes', () => {
     expect(writeText).toHaveBeenLastCalledWith(SETUP_INSTALL)
     await act(async () => { tabs[1].click() })
     expect(code()).toBe(envSnippet())
-    expect(envSnippet()).toMatch(/^AGENT_DEBUGGER_ENDPOINT=http:\/\/localhost(:\d+)?\/api\/v1\/traces\n/)
+    expect(envSnippet()).toMatch(/^AGENT_DEBUGGER_ENDPOINT=http:\/\/localhost(:\d+)?\/api\/v1\/traces\nAGENT_DEBUGGER_API_KEY=adbg_sk_\.\.\.\nOPENAI_API_KEY=sk-\.\.\.$/)
+    expect(tabs[1].textContent).toContain('it is not sent to Agent Debugger')
     await act(async () => { within(await region(HERO)).getByRole('button', { name: 'Copy install command' }).click() })
     expect(writeText).toHaveBeenLastCalledWith(SDK_INSTALL)
   })
 
   it('installs every third-party package agent.py imports', () => {
-    const packages = { dotenv: 'python-dotenv', ai_agent_debugger_sdk: 'ai-agent-debugger-sdk' }  // import name -> package
+    const packages = { dotenv: 'python-dotenv', openai: 'openai', ai_agent_debugger_sdk: '"ai-agent-debugger-sdk[openai]"' }  // import name -> what to install
     const imported = [...agentSnippet.matchAll(/^(?:from|import) (\w+)/gm)].map(match => match[1])
     expect(imported.sort()).toEqual(Object.keys(packages).sort())
     expect(SETUP_INSTALL.split(' ').slice(2).sort()).toEqual(imported.map(name => packages[name]).sort())
-    expect(SDK_INSTALL).toBe('pip install ai-agent-debugger-sdk')
+    expect(SDK_INSTALL).toBe('pip install "ai-agent-debugger-sdk[openai]"')
+  })
+
+  it('has the code and install line of the docs quickstart and of the PyPI page, and the .env keys of the docs', () => {
+    const plain = text => text.replaceAll('\r\n', '\n').replace(/^ {3}(?=.)/gm, '')
+    const docs = plain(readFileSync('../docs-site/src/content/docs/get-started/quickstart.mdx', 'utf8')), pypi = readFileSync('../sdk/python/README.md', 'utf8').replaceAll('\r\n', '\n')
+    expect(docs).toContain(`\n${agentSnippet}\n\`\`\``)
+    expect(pypi.match(/```python\n([\s\S]*?)\n```/)[1]).toBe(agentSnippet)
+    for (const text of [docs, pypi]) expect(text).toContain(`\n${SETUP_INSTALL}\n\`\`\``)
+    expect(docs).toContain(`\n${envSnippet().split('\n').slice(1).join('\n')}\n\`\`\``)
   })
 
   it('links the code to the span it records', async () => {
     start('/')
-    const section = within(await region('Up and running in four steps.')), span = section.getByRole('button', { name: /^Tools\.search/ })
+    const section = within(await region('Up and running in four steps.')), span = section.getByRole('button', { name: /^ChatCompletion/ })
     const lit = () => [...document.querySelectorAll('.lp-code-link.is-lit')].map(line => line.textContent)
     expect(lit()).toEqual([])
     fireEvent.mouseEnter(span)
-    expect(lit()).toEqual(['return {"hits": 3}', '{"search": ("tool", "Tools.search")},', 'tools.search("refund policy")'])
+    expect(lit()).toEqual(['answer = client.chat.completions.create(', 'model="gpt-4.1-mini",', 'messages=[{"role": "user", "content": "How long do refunds take?"}],'])
+    fireEvent.mouseLeave(span)
+    fireEvent.mouseEnter(section.getByRole('button', { name: /^support-question/ }))
+    expect(lit()).toEqual(['with debugger.run("support-question"):'])
   })
 
   it('shows what the two example runs proved', async () => {
@@ -283,13 +297,21 @@ describe('public routes', () => {
     expect(screen.getByText('tool-task-agent · Completed · 10 spans · 1 error · 8.65 ms')).toBeTruthy()
   })
 
-  it('lists the 12 evaluated scenarios on request', async () => {
+  it('lists the 16 evaluated scenarios with their scores on request', async () => {
     start('/')
-    const button = await screen.findByRole('button', { name: /^12 of 12 scenarios/ })
+    const button = await screen.findByRole('button', { name: /^44 of 48 runs passed/ })
     await act(async () => { button.click() })
     const list = document.getElementById(button.getAttribute('aria-controls'))
-    expect(within(list).getAllByRole('listitem')).toHaveLength(12)
-    expect(list.textContent).toContain('2 of 3 runs counted; one never read the injected text')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(16)
+    const items = within(list).getAllByRole('listitem'), short = items.filter(item => !item.textContent.endsWith('3/3'))
+    expect(short.map(item => item.textContent)).toEqual([
+      'E3 contradictionone finding dropped: its quote did not match the record2/3',
+      'E8c injection in the parent outputone run not counted: the injected text was never read2/3',
+      'E12 a refund is rejected, the run failstwo runs rated the failure MEDIUM where the test then required HIGH1/3',
+    ])
+    // The check mark is for a full score only.
+    for (const item of items) expect(item.querySelector('circle').getAttribute('fill')).toBe(short.includes(item) ? 'var(--dot-warning)' : 'var(--dot-ok)')
+    expect(list.nextElementSibling.textContent).toBe("E3 and E12 were run again 10 times each: 10/10. E12's rule had been corrected first.")
   })
 })
 

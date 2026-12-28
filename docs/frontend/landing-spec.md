@@ -42,9 +42,10 @@ Design: v23, approved 2026-12-17 (user decision; it replaces the Direction C pag
 
 **Copy and numbers.**
 - Both refunds were asked for in one chat. No text may say or imply two customers.
-- The evaluation numbers and caveats come from `docs/eval/eval-2026-12-14-220500-anthropic.md`. A new evaluation file means new numbers and a new date here.
+- The evaluation numbers, scores and caveats come from `docs/eval/eval-2026-12-28-115636-anthropic.md` (`evaluation.js`, tested against the report); only the sentence below the list is from `eval-2026-12-28-122143-anthropic.md`. A new evaluation file means new numbers and a new date here. A check mark is for a full score only.
 - The refund run is a recording of the API. Do not edit `refund-run.json`; record a new run instead.
-- `SDK_INSTALL` is the short install line. `SETUP_INSTALL` (quickstart step 1) also installs `python-dotenv`, because `agent.py` imports it. A test keeps the two in step.
+- `SDK_INSTALL` is the short install line, with the `openai` extra. `SETUP_INSTALL` (quickstart step 1) also installs `openai` and `python-dotenv`, because `agent.py` imports them and the extra does not bring the library. A test keeps them in step.
+- The quickstart's code is that of the docs quickstart and of the PyPI page (tested). Its span list shows only what an export of that code holds.
 - `ingestEndpoint()` gives the host. No production host in the JSX.
 
 ## 4. Code colours

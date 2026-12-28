@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import Icon from '../../components/Icon.jsx'
 import { useCopy, watchOnScreen } from './hooks.js'
 import { REPO_URL, SDK_INSTALL } from './site.js'
@@ -27,15 +27,15 @@ export const GitHubLink = ({ className, children }) => <a className={className} 
 export function InstallChip() {
   const [copied, copy] = useCopy()
   return <button type="button" className="lp-chip" data-field="solid" aria-label={copied ? 'Copied the install command' : 'Copy install command'} onClick={() => copy(SDK_INSTALL)}>
-    <span className="lp-prompt">$</span>{SDK_INSTALL}<span className="lp-chip-copy">{copied ? 'Copied' : <Icon name="copy"/>}</span>
+    <span className="lp-prompt">$</span><span className="lp-chip-command">{SDK_INSTALL.split(/ (?=")/).map((part, index) => <Fragment key={part}>{index > 0 && ' '}<span>{part}</span></Fragment>)}</span><span className="lp-chip-copy">{copied ? 'Copied' : <Icon name="copy"/>}</span>
   </button>
 }
 
-// The app's filled status marks: a check or a cross.
-export function StatusMark({ error = false }) {
+// The app's filled status marks: a check or a cross. `partial`: a dash, for a score that is not full.
+export function StatusMark({ error = false, partial = false }) {
   return <svg className="lp-mark" viewBox="0 0 16 16" aria-hidden="true">
-    <circle cx="8" cy="8" r="7" fill={`var(--dot-${error ? 'error' : 'ok'})`}/>
-    <path d={error ? 'M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8' : 'm5 8.2 2 2 4-4.2'} stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+    <circle cx="8" cy="8" r="7" fill={`var(--dot-${error ? 'error' : partial ? 'warning' : 'ok'})`}/>
+    <path d={error ? 'M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8' : partial ? 'M5 8h6' : 'm5 8.2 2 2 4-4.2'} stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
   </svg>
 }
 export const Status = ({ error = false }) => <span className="lp-status"><StatusMark error={error}/>{error ? 'ERROR' : 'OK'}</span>
