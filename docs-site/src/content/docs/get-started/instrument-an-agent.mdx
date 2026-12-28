@@ -5,7 +5,7 @@ description: A complete agent, from model calls and tools to retries and failure
 
 import { Aside, Steps } from '@astrojs/starlight/components'
 
-This guide builds a small support agent and traces every step of it. The model reads a question and picks an order, a tool looks the order up (the first attempt times out and is retried), and the model writes the answer. At the end you open the run in the app and read it.
+This guide builds a small support agent and traces every step of it with `TraceSession`. If your agent uses LangChain, LangGraph, OpenAI or Anthropic, [automatic tracing](/docs/sdk/automatic-tracing/) records those calls with no wrapping. The model reads a question and picks an order, a tool looks the order up (the first attempt times out and is retried), and the model writes the answer. At the end you open the run in the app and read it.
 
 You need the SDK installed and `AGENT_DEBUGGER_ENDPOINT` / `AGENT_DEBUGGER_API_KEY` set, as in the [Quickstart](/docs/get-started/quickstart/). The example uses the `openai` package with any OpenAI-compatible endpoint:
 
@@ -155,7 +155,7 @@ Everything inside `with TraceSession(...)` is one run, which the app shows as on
 By default no prompt or answer is stored. The `payloads` pair decides what is: `model_input` receives the call's arguments and `model_output` receives the response. Both must return plain data (dict, list, str, int, float, bool, None), so the response object is turned into a dict here. Secret-looking field names are redacted and large values are cut to fit; see [Capture and redaction](/docs/sdk/capture-and-redaction/).
 
 <Aside type="note">
-Token counts are stored only as part of the output payload (`usage` above). The SDK does not fill the separate token and cost fields, so the app shows no token or cost totals yet.
+With `TraceSession`, token counts are stored only as part of the output payload (`usage` above). [Automatic tracing](/docs/sdk/automatic-tracing/) records them for each model call. The app shows no token or cost totals yet.
 </Aside>
 
 With `AsyncOpenAI` the same `instrument` call works; `await client.chat.completions.create(...)` is then timed until the response arrives.
@@ -215,4 +215,4 @@ See [Trace view](/docs/product/trace-view/) for the rest of the screen.
 - [TraceSession](/docs/sdk/trace-session/): every option of the methods used here.
 - [Capture and redaction](/docs/sdk/capture-and-redaction/): size limits and what is never sent.
 - [Using your own OpenTelemetry provider](/docs/sdk/opentelemetry/): if your app already sets one up.
-- The repository's `examples/` folder has four complete agents, including one built on LangGraph.
+- The repository's `examples/` folder has five complete agents, including one built on LangGraph and traced by `init()` alone.

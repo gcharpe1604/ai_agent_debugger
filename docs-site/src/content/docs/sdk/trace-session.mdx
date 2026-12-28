@@ -5,7 +5,7 @@ description: One run per session; wrap methods with instrument, mark your own co
 
 import { Aside } from '@astrojs/starlight/components'
 
-The SDK package is `ai_agent_debugger_sdk`. For most agents you need one class, `TraceSession`, and a few of its methods. [Instrument an LLM agent](/docs/get-started/instrument-an-agent/) uses all of them in one example.
+[Automatic tracing](/docs/sdk/automatic-tracing/) with `init()` records LangChain, LangGraph, OpenAI and Anthropic for you. `TraceSession` is for code those libraries cannot see: you name the steps to record. [Instrument an LLM agent](/docs/get-started/instrument-an-agent/) uses all of them in one example.
 
 ## TraceSession: one run
 

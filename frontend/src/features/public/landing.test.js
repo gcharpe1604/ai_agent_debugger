@@ -3,6 +3,7 @@ import page from '../../../index.html?raw'
 import { readFileSync } from 'node:fs'
 import recording from './recorded/refund-run.json'
 import { nextLine } from './diagram.js'
+import { COST, MEDIAN_SECONDS, PASSED, RUNS, SCENARIOS, TOTAL_RUNS } from './evaluation.js'
 import { wirePath } from './proofRuns.js'
 import { APPROVED, REFUND_SPAN, REPLY, REPLY_SPAN, REQUEST, SPANS, TOTAL, offsetText, spanCaption } from './refundRun.js'
 import { BEATS, LAST, bars, beatForKey, beatPosition, frameAt, positionAt } from './scrub.js'
@@ -32,6 +33,24 @@ describe('the refund run the page draws', () => {
     expect(text(versions[REPLY_SPAN].output_payload)).toContain(REPLY)
     expect(REPLY.startsWith(APPROVED)).toBe(true)
     expect(text(versions[SPANS.find(span => span.key === 'm1').id].input_payload)).toContain(REQUEST)
+  })
+})
+
+describe('evaluation', () => {
+  const report = name => JSON.parse(readFileSync(`../docs/eval/${name}.json`, 'utf8'))
+  it('has the numbers of the report', () => {
+    const { summary, runs } = report('eval-2026-12-28-115636-anthropic')
+    expect(Object.fromEntries(SCENARIOS.map(([id, , passed]) => [id, [passed, RUNS]]))).toEqual(Object.fromEntries(Object.entries(summary.scenarios).map(([id, { passes, runs }]) => [id, [passes, runs]])))
+    expect([PASSED, TOTAL_RUNS, runs.length]).toEqual([44, 48, 48])
+    expect(summary.median_latency_s.toFixed(1)).toBe(MEDIAN_SECONDS)
+    expect((runs.reduce((sum, run) => sum + run.cost_usd, 0) / runs.length).toFixed(3)).toBe(COST)
+  })
+  it('gives a reason for every score that is not full', () => {
+    for (const [, , passed, note] of SCENARIOS) if (passed < RUNS) expect(note).toBeTruthy()
+  })
+  it('says of the second run what its report says', () => {
+    const { scenarios } = report('eval-2026-12-28-122143-anthropic').summary
+    expect(Object.entries(scenarios).map(([id, { passes, runs }]) => [id, passes, runs])).toEqual([['E3', 10, 10], ['E12', 10, 10]])
   })
 })
 
