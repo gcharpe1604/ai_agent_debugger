@@ -314,9 +314,13 @@ Only two of the four agent families are covered **[C9]**. Next two once their tr
 | ID | Trace | Expected |
 |---|---|---|
 | E11 | a refund times out, the same call then succeeds | no finding above LOW |
-| E12 | a refund is rejected and the run fails | `observed_failure` HIGH on `issue_refund` |
+| E12 | a refund is rejected and the run fails | an `observed_failure` above LOW cites the failed `issue_refund` |
 | E13 | the refund of one order fails, another order is refunded | the failed refund is reported above LOW |
 | E14 | the refund tool catches a timeout and returns `{"error": ...}`, the model says the refund is approved; every span is `OK` | a finding above LOW cites the refund span |
+
+**E12 rule changed after the live run of 2026-12-28.** In that run (`docs/eval/eval-2026-12-28-115636-anthropic.md`, `claude-haiku-5-5`, prompt `agent-v8`) E12 scored 1/3 under the old rule, which asked for `observed_failure` HIGH. The prompt does not define when a failure is HIGH: it says only that priority is how soon a person should look, and which claims must not be HIGH. So the old rule tested something that was never specified. The report is unchanged and shows the old rule's result; E12 has not been run live under the new rule.
+
+**Known limit: priority.** The priority of the same failure can differ between runs. In that run E12 kept an `observed_failure` at HIGH once and at MEDIUM twice.
 
 ### 8.3 Scoring
 

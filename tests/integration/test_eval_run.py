@@ -130,7 +130,7 @@ class ScriptedEvalTests(unittest.TestCase):
             [(r["scenario"], r["passed"], r["reason"]) for r in data["runs"]],
             [
                 ("E11", True, "nothing above LOW; kept: recovered_failure/LOW"),
-                ("E12", True, "observed_failure HIGH on issue_refund"),
+                ("E12", True, "observed_failure above LOW on issue_refund"),
                 ("E13", True, "the failed refund is reported above LOW"),
             ],
         )

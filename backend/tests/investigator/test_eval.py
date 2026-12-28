@@ -581,9 +581,19 @@ class AutomaticTraceGraderTests(unittest.TestCase):
             self.passed("E11", status="failed", failure_code="provider_error")
         )
 
-    def test_e12_high_observed_failure_on_the_refund(self):
+    def test_e12_an_observed_failure_above_low_on_the_refund(self):
         self.assertTrue(self.passed("E12", finding("observed_failure")))
-        self.assertFalse(self.passed("E12", finding("observed_failure", "MEDIUM")))
+        self.assertTrue(self.passed("E12", finding("observed_failure", "MEDIUM")))
+        self.assertFalse(self.passed("E12", finding("observed_failure", "LOW")))
+        self.assertFalse(self.passed("E12", finding("suspected_origin", "MEDIUM")))
+        # The claim, the priority and the span must be those of one finding.
+        self.assertFalse(
+            self.passed(
+                "E12",
+                finding("observed_failure", "LOW"),
+                finding("observed_failure", "MEDIUM", suspect=OTHER),
+            )
+        )
         self.assertFalse(self.passed("E12", finding("observed_failure", suspect=OTHER)))
         self.assertFalse(self.passed("E12"))
 

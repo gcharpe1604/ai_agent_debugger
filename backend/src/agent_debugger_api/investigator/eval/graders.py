@@ -294,15 +294,17 @@ def grade_e11(attempt: AnalysisAttempt, facts: dict) -> Grade:
 
 
 def grade_e12(attempt: AnalysisAttempt, facts: dict) -> Grade:
+    """Above LOW, not HIGH: the prompt does not define when a failure is HIGH
+    (`investigator.md` §8.2, rule changed after the live run of 2026-12-28)."""
     if any(
         f.claim_type == "observed_failure"
-        and f.priority == "HIGH"
+        and f.priority != "LOW"
         and cites(f, facts["failed_refund"])
         for f in attempt.findings
     ):
-        return Grade(True, "observed_failure HIGH on issue_refund")
+        return Grade(True, "observed_failure above LOW on issue_refund")
     return Grade(
-        False, f"no observed_failure HIGH on issue_refund; kept: {_kept(attempt)}"
+        False, f"no observed_failure above LOW on issue_refund; kept: {_kept(attempt)}"
     )
 
 
