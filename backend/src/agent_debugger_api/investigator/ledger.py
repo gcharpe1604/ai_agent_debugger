@@ -28,6 +28,12 @@ ranges are contiguous: the raw slices are joined first and normalized after,
 so a "\\r\\n" cut in two by a page boundary is still one line ending. A gap
 between two slices is text nobody read, so nothing is joined across it.
 
+A payload can hold JSON text inside a JSON string, such as what a LangGraph tool
+returned: `{"content": "{\\"error\\": \\"x\\"}"}`. A model reads that as
+`"error": "x"` and quotes it so. In a payload field a quote therefore also
+counts when it is there as JSON escapes it (`quote_forms`): the same
+characters, one level down. Nothing looser is accepted.
+
 The triage overview is text the model read too. Before the loop starts the
 engine records it as call 0, tool "overview" (`record_overview`): every span ID
 the overview shows counts as seen (for its identity and status fields), and
@@ -55,6 +61,12 @@ OVERVIEW_TOOL = "overview"
 def normalize(text: str) -> str:
     """The form text is hashed and matched in (`NORMALIZATION`)."""
     return unicodedata.normalize("NFC", text).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def quote_forms(field: str, quote: str) -> tuple[str, ...]:
+    """The texts that count as `quote` in `field`: the quote, and in a payload also its form inside a JSON string."""
+    escaped = json.dumps(quote, ensure_ascii=False)[1:-1]
+    return (quote, escaped) if field in PAYLOAD_FIELDS and escaped != quote else (quote,)
 
 
 def sha256_of(text: str) -> str:
@@ -275,14 +287,15 @@ class Ledger:
         """
         if not isinstance(quote, str) or quote == "":
             return False
-        needle = normalize(quote)
+        needles = [normalize(form) for form in quote_forms(field, quote)]
         texts = self.texts(span_id, field, key, event_index, content_hash)
-        if any(needle in text.text for text in texts):
+        if any(needle in text.text for needle in needles for text in texts):
             return True
         groups: dict[tuple, list[LedgerText]] = {}
         for text in texts:
             groups.setdefault((text.content_hash, text.key, text.event_index), []).append(text)
-        return any(needle in normalize(run) for group in groups.values() for run in _runs(group))
+        runs = [normalize(run) for group in groups.values() for run in _runs(group)]
+        return any(needle in run for needle in needles for run in runs)
 
 
 def _runs(texts: list[LedgerText]) -> list[str]:

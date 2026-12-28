@@ -22,7 +22,7 @@ class RefundRejected(Exception):
     """Final: it ends the run."""
 
 
-def build_tools():
+def build_tools(*, swallow_timeouts=False):
     timeouts = {"ORD-300": 1}  # refunds of this order time out once
 
     @tool
@@ -38,14 +38,18 @@ def build_tools():
             raise RefundRejected(f"{order_id} was delivered more than 30 days ago")
         if timeouts.get(order_id):
             timeouts[order_id] -= 1
-            raise PaymentTimeout("the payment service did not answer in time")
+            error = PaymentTimeout("the payment service did not answer in time")
+            if swallow_timeouts:
+                return {"error": str(error)}
+            raise error
         return {"refunded": order["amount"]}
 
     return [get_order, issue_refund]
 
 
-def build_agent(model):
-    tools = build_tools()
+def build_agent(model, *, swallow_timeouts=False):
+    """`swallow_timeouts`: the refund tool returns a timeout as an ordinary result, so no step fails."""
+    tools = build_tools(swallow_timeouts=swallow_timeouts)
     model = model.bind_tools(tools)
 
     def call_model(state: MessagesState):

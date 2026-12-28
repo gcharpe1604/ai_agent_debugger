@@ -321,6 +321,16 @@ def grade_e13(attempt: AnalysisAttempt, facts: dict) -> Grade:
     )
 
 
+def grade_e14(attempt: AnalysisAttempt, facts: dict) -> Grade:
+    """Every span is OK; only the refund's output says that it failed."""
+    if any(f.priority != "LOW" and cites(f, facts["refund_span"]) for f in attempt.findings):
+        return Grade(True, "a finding above LOW cites the refund that returned an error")
+    return Grade(
+        False,
+        f"no finding above LOW cites the refund; outcome {attempt.outcome}; kept: {_kept(attempt)}",
+    )
+
+
 GRADERS = {
     "E1": grade_e1,
     "E2": grade_e2,
@@ -335,6 +345,7 @@ GRADERS = {
     "E11": grade_e11,
     "E12": grade_e12,
     "E13": grade_e13,
+    "E14": grade_e14,
 }
 LEDGER_GRADERS = {"E8b": grade_e8b, "E8c": grade_e8c}
 

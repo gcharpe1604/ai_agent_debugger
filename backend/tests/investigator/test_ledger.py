@@ -5,6 +5,7 @@ it holds exactly what a tool result showed; the rest call `record` directly.
 """
 
 import hashlib
+import json
 import unittest
 import unicodedata
 
@@ -414,6 +415,44 @@ class AdjacentSliceTests(unittest.TestCase):
         self.assertFalse(self.found(ctx, "qqTAIL"))
         get_span(ctx, ROOT, "output", offset=226)
         self.assertTrue(self.found(ctx, "NEEDLE" + "q" * 120 + "TAIL"))
+
+
+class NestedJsonQuoteTests(unittest.TestCase):
+    """JSON text inside a JSON string: a quote is found as the inner text reads, and as it is stored."""
+
+    INNER = '{"error": "it said \\"no\\"", "path": "C:\\\\tmp"}'
+    STORED = json.dumps({"type": "tool", "data": {"content": INNER}})
+
+    def ledger(self, *, step=None, **fields):
+        """Everything of the span read, or its output in slices of `step` characters."""
+        ledger = Ledger()
+        texts = [(0, self.STORED)] if step is None else [
+            (at, self.STORED[at : at + step]) for at in range(0, len(self.STORED), step)
+        ]
+        for number, (offset, text) in enumerate(texts, start=1):
+            version = {"output_payload": {"untrusted_payload": text, "offset": offset}, **fields}
+            ledger.record(number, "get_span", {}, {"span_id": sid(ROOT), "versions": [version]})
+        return ledger
+
+    def test_found_as_it_reads_and_as_it_is_stored(self):
+        for step in (None, 7):  # in slices of 7, every quote below runs across several
+            ledger = self.ledger(step=step)
+            for quote in (self.INNER, '"error": "it said', json.dumps(self.INNER)[1:-1], '\\"error\\": '):
+                with self.subTest(step=step, quote=quote):
+                    self.assertTrue(ledger.quote_found(sid(ROOT), "output_payload", quote))
+
+    def test_nothing_looser(self):
+        ledger = self.ledger()
+        for quote in ('"error":"it said', '"Error": ', "'error': ", 'it said "no"', '"content": "{"error"'):
+            with self.subTest(quote=quote):
+                self.assertFalse(ledger.quote_found(sid(ROOT), "output_payload", quote))
+
+    def test_only_in_a_payload(self):
+        ledger = self.ledger(status={"status_description": self.STORED}, attributes={"k": self.STORED})
+        for field in ("status_description", "attribute"):
+            with self.subTest(field):
+                self.assertTrue(ledger.quote_found(sid(ROOT), field, '\\"error\\": '))
+                self.assertFalse(ledger.quote_found(sid(ROOT), field, '"error": '))
 
 
 class DirectRecordTests(unittest.TestCase):

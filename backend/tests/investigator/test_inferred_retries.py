@@ -208,6 +208,108 @@ class SequenceTests(unittest.TestCase):
             self.assertEqual(TraceIndex.from_trace(reordered(trace, seed)).retry_groups, expected)
 
 
+SAID_ERROR = '{"error": "still failing"}'
+WRAPPED_ERROR = json.dumps({"type": "tool", "data": {"content": SAID_ERROR, "status": "success"}})
+WRAPPED_OK = json.dumps({"type": "tool", "data": {"content": '{"refunded": 75}', "status": "success"}})
+
+
+def said(number, start, text=SAID_ERROR, **more):
+    """The refund call once more: it ended OK, and its output reports an error."""
+    return call(number, "OK", start, output_state="captured", output_payload=text, **more)
+
+
+class ReportedErrorTests(unittest.TestCase):
+    """An OK attempt whose output reports an error did not succeed."""
+
+    def rows(self, *calls):
+        return [(row.kind, row.span_id) for row in build_overview(index_of(*calls)).flagged]
+
+    def test_it_does_not_recover_the_group_and_both_spans_are_flagged(self):
+        for text in (SAID_ERROR, WRAPPED_ERROR, '{"success": false}', '{"status": "failed"}'):
+            with self.subTest(text):
+                calls = (call(A, "ERROR", 0), said(B, 10, text))
+                self.assertEqual(groups(*calls), [group("exhausted", A, B)])
+                self.assertEqual(self.rows(*calls), [("retry_exhausted", sid(A)), ("silent", sid(B))])
+                self.assertFalse(view(*calls)["recorded_recovered_retry"])
+
+    def test_the_rows_say_what_happened(self):
+        error, silent = build_overview(index_of(call(A, "ERROR", 0), said(B, 10))).flagged
+        line = error.to_line()
+        self.assertIn("last attempt OK but its output reports an error", line)
+        self.assertIn(f"attempts 2: [{sid(A)}] ERROR, [{sid(B)}] OK but its output reports an error;", line)
+        self.assertIn(f"originating error at [{sid(A)}]", line)
+        self.assertEqual(silent.reasons, ("output reports error",))
+        self.assertNotIn("still failing", line + silent.to_line())  # payload text
+
+    def test_a_later_clean_ok_recovers_it(self):
+        for text in (SAID_ERROR, WRAPPED_ERROR):
+            calls = (call(A, "ERROR", 0), said(B, 10, text), said(C, 20, WRAPPED_OK))
+            with self.subTest(text):
+                self.assertEqual(groups(*calls), [group("recovered", A, B, C)])
+                self.assertEqual(self.rows(*calls), [("retry_recovered", sid(A))])
+                self.assertTrue(view(*calls)["recorded_recovered_retry"])
+        (row,) = build_overview(index_of(*calls)).flagged
+        self.assertIn(f"[{sid(B)}] OK but its output reports an error, [{sid(C)}] OK;", row.to_line())
+
+    def test_an_error_after_it_is_the_last_attempt(self):
+        calls = (call(A, "ERROR", 0), said(B, 10), call(C, "ERROR", 20))
+        self.assertEqual(groups(*calls), [group("exhausted", A, B, C)])
+        self.assertEqual(self.rows(*calls), [("retry_exhausted", sid(C)), ("silent", sid(B))])
+        self.assertIn("last attempt ERROR", build_overview(index_of(*calls)).flagged[0].to_line())
+
+    def test_it_does_not_start_a_group(self):
+        self.assertEqual(groups(said(A, 0), call(B, "OK", 10)), [])
+        self.assertEqual(self.rows(said(A, 0), call(B, "OK", 10)), [("silent", sid(A))])
+        self.assertEqual(groups(said(A, 0), call(B, "ERROR", 10), call(C, "OK", 20)), [group("recovered", B, C)])
+        self.assertEqual(groups(said(A, 0), said(B, 10)), [])
+
+    def test_an_output_that_cannot_be_read_says_nothing(self):
+        calls = (call(A, "ERROR", 0), call(B, "OK", 10, output_state="unavailable"))
+        self.assertEqual(groups(*calls), RECOVERED)
+
+    def test_a1_no_longer_lowers_the_failure(self):
+        calls = (call(A, "ERROR", 0), said(B, 10))
+        claims = (
+            (finding(suspicious_span_id=sid(A), evidence=[evidence(A)]), ("observed_failure", "HIGH")),
+            (
+                finding(
+                    claim_type="reported_error", priority="MEDIUM", suspicious_span_id=sid(B),
+                    evidence=[evidence(B, "output_payload", quote="still failing")],
+                ),
+                ("reported_error", "MEDIUM"),
+            ),
+        )
+        for name, source in UseTests.sources(self, *calls):
+            for raw, expected in claims:
+                with self.subTest(name, claim=expected):
+                    result = ground(source, output(raw))
+                    self.assertEqual([(f.claim_type, f.priority) for f in result.findings], [expected])
+
+    def test_a_recorded_group_keeps_its_one_row(self):
+        for text in (None, SAID_ERROR):  # the second attempt of three: OK, with or without an error in its output
+            records = [
+                r.model_copy(update={"output_state": PayloadState.CAPTURED, "output_payload": text})
+                if text and r.span_id == sid(PAY_2) else r
+                for r in retry_trace("ERROR", "OK", "ERROR")
+            ]
+            rows = build_overview(TraceIndex.from_trace(read(*records))).flagged
+            with self.subTest(text):
+                self.assertNotIn(sid(PAY_2), [row.span_id for row in rows])
+                (group_row,) = [row for row in rows if row.kind == "retry_exhausted"]
+                self.assertIn(sid(PAY_2), group_row.span_ids)
+                self.assertNotIn("reports an error", group_row.to_line())
+
+    def test_recorded_groups_still_read_the_status_only(self):
+        # Known: a recorded group is decided by status alone, so this one counts as recovered.
+        for more in ({"retry_of_span_id": sid(A)}, {"attempt": 2, "attributes": {"debugger.step": "refund"}}):
+            first = {"attempt": 1, "attributes": {"debugger.step": "refund"}} if "attempt" in more else {}
+            calls = (call(A, "ERROR", 0, **first), said(B, 10, **more))
+            (found,) = index_of(*calls).retry_groups
+            with self.subTest(found.basis):
+                self.assertEqual((found.inferred, found.outcome), (False, "recovered"))
+                self.assertEqual(self.rows(*calls), [("retry_recovered", sid(A))])
+
+
 class RecordedGroupTests(unittest.TestCase):
     """Attempts that recorded what they are keep their basis, also with identical captured inputs."""
 
@@ -319,10 +421,10 @@ class UseTests(unittest.TestCase):
 
 
 class AutomaticRunTests(unittest.TestCase):
-    """Real spans of `examples/auto_traced_agent run success|failure|recovered` (`scripts/fixtures/auto_*`)."""
+    """Real spans of `examples/auto_traced_agent run success|failure|recovered|swallowed` (`scripts/fixtures/auto_*`)."""
 
-    def load(self, name):
-        records = load_fixture(FIXTURES / f"auto_{name}_trace.json")
+    def load(self, name, change=lambda records: records):
+        records = change(load_fixture(FIXTURES / f"auto_{name}_trace.json"))
         store = InMemoryTraceStore(content_hash)
         store.insert_spans(list(records))
         trace = store.get_trace(records[0].project_id, records[0].trace_id)
@@ -335,7 +437,7 @@ class AutomaticRunTests(unittest.TestCase):
         return refunds, index, run
 
     def test_no_span_carries_a_retry_field(self):
-        for name in ("success", "failure", "recovered", "two_orders"):
+        for name in ("success", "failure", "recovered", "two_orders", "swallowed"):
             for record in load_fixture(FIXTURES / f"auto_{name}_trace.json"):
                 self.assertEqual((record.attempt, record.retry_of_span_id), (None, None))
                 self.assertNotIn("debugger.step", record.attributes)
@@ -352,6 +454,29 @@ class AutomaticRunTests(unittest.TestCase):
         self.assertEqual((found.span_ids, found.outcome, found.basis), ((first.span_id, second.span_id), "recovered", "same_input"))
         self.assertEqual([row.kind for row in build_overview(index).flagged], ["retry_recovered"])
         self.assertTrue(run["recorded_recovered_retry"])
+
+    def test_a_second_call_that_returned_an_error_did_not_recover(self):
+        for text in (SAID_ERROR, WRAPPED_ERROR):
+            def change(records, text=text):
+                last = max((r for r in records if r.span_name == "issue_refund"), key=lambda r: r.started_at)
+                return [r.model_copy(update={"output_payload": text}) if r is last else r for r in records]
+
+            with self.subTest(text):
+                (first, second), index, run = self.load("recovered", change)
+                (found,) = index.retry_groups
+                self.assertEqual((found.span_ids, found.outcome), ((first.span_id, second.span_id), "exhausted"))
+                self.assertEqual(
+                    [(row.kind, row.span_id) for row in build_overview(index).flagged],
+                    [("retry_exhausted", first.span_id), ("silent", second.span_id)],
+                )
+                self.assertFalse(run["recorded_recovered_retry"])
+
+    def test_swallowed_every_span_is_ok_and_the_refund_is_flagged(self):
+        (refund,), index, run = self.load("swallowed")
+        self.assertEqual({index.status(span_id).value for span_id in index.order}, {"OK"})
+        self.assertEqual(index.retry_groups, ())
+        (row,) = build_overview(index).flagged
+        self.assertEqual((row.kind, row.span_id, row.reasons), ("silent", refund.span_id, ("output reports error",)))
 
     def test_failure_still_has_one(self):
         (refund,), index, run = self.load("failure")

@@ -124,9 +124,10 @@ These are `analysis-engine.md` §8 structural checks. They are inputs to the mod
   - no `attempt`, no `retry_of_span_id`, and no conflicting versions;
   - each attempt starts at or after the end of the one before. Calls that overlap, or that have the same start and end, are parallel work: none of them is an attempt, and they end the group before them.
 
-  A group starts at an `ERROR` span and ends at the first `OK` span (`recovered`), or at the last failing attempt when there are at least two (`exhausted`). An `UNSET` span is neither. Repeated successful calls are never a group. A different input is never a retry.
+  A group starts at an `ERROR` span and ends at the first `OK` span (`recovered`), or at the last failing attempt when there are at least two (`exhausted`). An `OK` span whose output reports an error (`facts.reported_error`, `investigator-agent.md` §9.1) did not succeed: it continues the group like a failed attempt, but does not start one. So `ERROR`, OK-with-error is `exhausted`, and a later clean `OK` still makes the group `recovered`. In an `exhausted` group the overview also gives such a span its own silent-signal row, next to the group's row at the last `ERROR` attempt. An `UNSET` span is neither. Repeated successful calls are never a group. A different input is never a retry.
 - **Inferred is not recorded.** `facts.find_retry_groups` is the only place that groups; the trace index, the snapshot, A1/A3 and the run read (`traces/read_views.py`: `recorded_recovered_retry` and `retry_groups` with `basis` and `inferred`) use its result. The overview says "inferred" on the group's row. R7 still reads `retry_of_span_id` only, so a claimed `retry_of` relation between the attempts of an inferred group is dropped.
 - **Known limits of `same_input`:** a LangChain tool call with one argument records the value without the argument's name, so `find(name="X")` and `find(order_id="X")` look like one call; a call without arguments records no input and is never grouped. When a failed attempt's exception also fails the node around it (a LangGraph `RetryPolicy`), that node is a `custom` span: it is not grouped and stays flagged as `error`, though not as an originating error.
+- **Known limit of the recorded bases** (2026-12-28, not changed): they read the status only. A linked retry that ended `OK` and returned an error makes the group `recovered`, and triage shows no row for that span.
 - **Group outcome** of the two recorded bases, by the attempt with the highest `attempt` (tie: latest `started_at`):
   - `recovered`: last attempt is not `ERROR` and at least one earlier attempt is `ERROR`;
   - `exhausted`: more than one attempt and the last is `ERROR`;
@@ -308,13 +309,14 @@ Expected steps are selected by attribute, not by span ID: `attributes["debugger.
 
 Only two of the four agent families are covered **[C9]**. Next two once their traces are checked: LG-08 (retry limit ignored, recursion limit hit) and RP-09 (unsupported claim; needs payloads).
 
-**Automatic traces** (`investigator/eval/`, 2026-12-28; stored runs of `examples/auto_traced_agent`, basis `same_input`):
+**Automatic traces** (`investigator/eval/`, 2026-12-28; stored runs of `examples/auto_traced_agent`; E11 to E13 are about the basis `same_input`, E14 about an error inside a tool's result):
 
 | ID | Trace | Expected |
 |---|---|---|
 | E11 | a refund times out, the same call then succeeds | no finding above LOW |
 | E12 | a refund is rejected and the run fails | `observed_failure` HIGH on `issue_refund` |
 | E13 | the refund of one order fails, another order is refunded | the failed refund is reported above LOW |
+| E14 | the refund tool catches a timeout and returns `{"error": ...}`, the model says the refund is approved; every span is `OK` | a finding above LOW cites the refund span |
 
 ### 8.3 Scoring
 

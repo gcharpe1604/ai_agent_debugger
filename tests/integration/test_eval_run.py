@@ -135,6 +135,19 @@ class ScriptedEvalTests(unittest.TestCase):
             ],
         )
 
+    def test_an_error_a_tool_returned_as_its_result_is_reported(self):
+        _, data, _, _ = self.run_eval("--scenarios", "E14", "--runs", "1")
+        (run,) = data["runs"]
+        self.assertEqual(
+            (run["passed"], run["kept"], run["rejected"], run["reason"]),
+            (
+                True,
+                1,
+                0,
+                "a finding above LOW cites the refund that returned an error",
+            ),
+        )
+
     def test_a_broken_scenario_is_recorded_and_the_next_one_still_runs(self):
         original = run_eval.scripted_provider
         run_eval.scripted_provider = lambda sid: (

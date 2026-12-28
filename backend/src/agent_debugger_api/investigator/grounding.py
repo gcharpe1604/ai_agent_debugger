@@ -90,8 +90,8 @@ from typing import Literal, Protocol, get_args, runtime_checkable
 from pydantic import BaseModel, ConfigDict
 
 from ..contracts import SpanRecord, StatusCode
-from .facts import RetryGroup, reported_error_keys
-from .ledger import Ledger
+from .facts import RetryGroup, reported_error, reported_error_keys
+from .ledger import Ledger, quote_forms
 from .schema import (
     PAYLOAD_FIELDS,
     CandidateFinding,
@@ -387,7 +387,10 @@ class SnapshotEvidence:
             return False
         version = self._version(ref)
         value = None if version is None else cited_value(version, ref)
-        return value is not None and ref.quote in value  # exact, case-sensitive
+        if value is None:
+            return False
+        # Exact, case-sensitive.
+        return any(form in value for form in quote_forms(ref.field, ref.quote))
 
     def relation_holds(self, relation: Relation) -> bool:
         """True if any rendered version of the span that carries the edge satisfies it."""
@@ -590,12 +593,7 @@ class LedgerEvidence:
     def reports_error(self, ref: EvidenceRef) -> bool:
         """Read from the stored output payload (the whole of it, not the slices a tool returned)."""
         version = self._version(ref)
-        if version is None:
-            return False
-        record = version.record
-        if record.status_code is StatusCode.ERROR or record.output_state not in READABLE_STATES:
-            return False
-        return bool(reported_error_keys(record.output_payload))
+        return version is not None and bool(reported_error(version.record))
 
     def retry_group_of(self, span_id: str) -> RetryGroup | None:
         return self._index.retry_group_of(span_id) if span_id in self._index else None
@@ -748,7 +746,9 @@ def reject_code(source: Evidence | Snapshot, candidate: CandidateFinding) -> Rej
                               cited value. One different character fails. Text
                               from the omitted middle of a long payload fails,
                               and so does a quote that contains the snapshot's
-                              omission marker ("…[N chars omitted]…").
+                              omission marker ("…[N chars omitted]…"). In a payload
+                              the quote may also be there as JSON escapes it, for
+                              text inside a JSON string (`ledger.quote_forms`).
     R7  (relation_dropped)    not a rejection: `ground` removes a relation that
                               does not hold, or with an endpoint that is unknown
                               or unseen, and keeps checking the candidate.

@@ -18,13 +18,15 @@ def main(argv=None):
     ask = commands.add_parser("ask", help="call the real model (needs ANTHROPIC_API_KEY)")
     ask.add_argument("question")
     args = parser.parse_args(argv)
+    swallow_timeouts = False
     if args.command == "run":
         question, model = scripted(args.scenario)
+        swallow_timeouts = args.scenario == "swallowed"
     else:
         question, model = args.question, live()
 
     debugger = init("auto-traced-agent")
-    agent = build_agent(model)
+    agent = build_agent(model, swallow_timeouts=swallow_timeouts)
     try:
         with debugger.run("refund-agent"):
             state = agent.invoke({"messages": [("user", question)]})

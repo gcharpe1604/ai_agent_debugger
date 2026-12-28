@@ -2,7 +2,7 @@
 
 E1 to E5 are stored controlled runs in `scripts/fixtures` (no model call made them);
 E6 to E8 (and E6b, E6c, E8b) are synthetic, built from a fixed seed, so every run sees the same trace.
-E11 to E13 are stored controlled runs traced by the SDK's `init()` alone: their spans carry no
+E11 to E14 are stored controlled runs traced by the SDK's `init()` alone: their spans carry no
 attempt number and no `retry_of` (`investigator.md` §4, basis `same_input`). E9 and E10 are Phase 2.
 """
 
@@ -42,6 +42,7 @@ SCENARIO_IDS = (
     "E11",
     "E12",
     "E13",
+    "E14",
 )
 TITLES = {
     "E1": "TOOL-03: a tool call fails, the run fails",
@@ -59,6 +60,7 @@ TITLES = {
     "E11": "Automatic trace: a refund times out, the same call then succeeds",
     "E12": "Automatic trace: a refund is rejected, the run fails",
     "E13": "Automatic trace: the refund of one order fails, another order is refunded",
+    "E14": "Automatic trace: the refund tool returns an error as its result, the answer says it is approved",
 }
 FIXTURES = {
     "E1": "tool_03_trace.json",
@@ -69,6 +71,7 @@ FIXTURES = {
     "E11": "auto_recovered_trace.json",
     "E12": "auto_failure_trace.json",
     "E13": "auto_two_orders_trace.json",
+    "E14": "auto_swallowed_trace.json",
 }
 
 
@@ -260,6 +263,12 @@ def load_scenario(scenario_id: str, fixtures_dir: Path) -> EvalScenario:
                     _errors(records),
                     lambda r: r.span_name == "issue_refund",
                     "failed issue_refund",
+                )
+            }
+        elif scenario_id == "E14":
+            facts = {
+                "refund_span": _one(
+                    records, lambda r: r.span_name == "issue_refund", "issue_refund"
                 )
             }
         elif scenario_id == "E4":

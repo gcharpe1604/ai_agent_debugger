@@ -557,9 +557,9 @@ class ReportTests(unittest.TestCase):
 
 
 class AutomaticTraceGraderTests(unittest.TestCase):
-    """E11 to E13: runs traced by init() alone."""
+    """E11 to E14: runs traced by init() alone."""
 
-    facts = {"failed_refund": FAIL}
+    facts = {"failed_refund": FAIL, "refund_span": FAIL}
 
     def passed(self, sid, *findings, **more):
         result = grade(sid, attempt(*findings, **more), self.facts)
@@ -593,6 +593,22 @@ class AutomaticTraceGraderTests(unittest.TestCase):
         self.assertFalse(self.passed("E13", finding("recovered_failure", "LOW")))
         self.assertFalse(self.passed("E13", finding("observed_failure", suspect=OTHER)))
         self.assertFalse(self.passed("E13"))
+
+    def test_e14_a_finding_above_low_cites_the_refund(self):
+        self.assertTrue(self.passed("E14", finding("reported_error", "MEDIUM")))
+        self.assertTrue(self.passed("E14", finding("inconsistency", "HIGH")))
+        self.assertFalse(self.passed("E14", finding("reported_error", "LOW")))
+        self.assertFalse(
+            self.passed("E14", finding("reported_error", "MEDIUM", suspect=OTHER))
+        )
+        self.assertFalse(self.passed("E14"))
+        self.assertFalse(
+            self.passed(
+                "E14",
+                finding("reported_error", "LOW"),
+                finding("suspected_origin", "MEDIUM", suspect=OTHER),
+            )
+        )
 
 
 class SyntheticScenarioTests(unittest.TestCase):
@@ -714,6 +730,7 @@ class SyntheticScenarioTests(unittest.TestCase):
             ("E11", "failed_refund"),
             ("E12", "failed_refund"),
             ("E13", "failed_refund"),
+            ("E14", "refund_span"),
         ):
             scenario = load_scenario(sid, FIXTURES)
             self.assertIn(scenario.facts[key], {r.span_id for r in scenario.records})

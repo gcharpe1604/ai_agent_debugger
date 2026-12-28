@@ -1,4 +1,4 @@
-# Agentic Investigator — Design Spec (v1.7, 2026-12-14)
+# Agentic Investigator — Design Spec (v1.8, 2026-12-28)
 
 Status: **Implemented on main. Tool loop is the only path. Providers: Anthropic Messages (production), Bedrock Converse (built, waiting on AWS). Evaluation harness: investigator/eval/ (§15). reported_error added in v1.7.** Supersedes the single-call design in `docs/proposals/investigator.md` for the *loop*; reuses its schema, grounding rules and snapshot facts.
 
@@ -9,6 +9,7 @@ v1.4 (2026-12-08) — D3 reversed (user decision 2026-12-08): the v1 adapter is 
 v1.5 (2026-12-08) — §10.2 and §10.4 as built (`bedrock_converse.py`, `warmup.py`): the model comes from `INVESTIGATOR_MODEL_ID` (default `us.anthropic.claude-haiku-5-5`), not `BEDROCK_MODEL_ID`; `AWS_REGION` defaults to `us-east-1`; stop-reason and error tables; warm-up details. No live call has been made.
 v1.6 (2026-12-11) — D3 (user request 2026-12-11): both adapters are built; **Anthropic Messages (§10.3) is the production provider** until AWS enables Bedrock for the account, Bedrock Converse (§10.2) stays selectable. §10.3 rewritten as built (`anthropic_messages.py`); §10.4 warm-up runs for `anthropic` too; the smoke script takes `--provider` and `--show-error`. Bedrock's first live result (bare call exit 5) is unresolved.
 v1.7 (2026-12-14) — §9.1 (user decision 2026-12-14): new claim type `reported_error` for an OK span whose output payload reports an error; grounding rule R9b (`no_reported_error`), A5 cap MEDIUM, A1 applies; triage flags such spans as silent signals; prompt `agent-v7`.
+v1.8 (2026-12-28) — §9.1 (user request 2026-12-28): the helper also reads the object inside a LangChain tool message; an inferred retry that returned an error did not recover; R6 accepts a payload quote in its JSON-escaped form. Eval E14 (`investigator.md` §8.2).
 
 ---
 
@@ -239,7 +240,7 @@ All existing rules (R1–R11, A1–A4) keep their codes and tests; the evidence 
 
 Grounding stays pure: inputs are the ledger and the parsed output; no I/O.
 
-### 9.1 `reported_error` (v1.7, user decision 2026-12-14)
+### 9.1 `reported_error` (v1.7, user decision 2026-12-14; v1.8)
 
 A span can finish OK and still say in its output that it failed, for example a tool that returns `{"status": "error", "message": "inventory service timeout"}`. `observed_failure` cannot be kept there (R9 needs an ERROR status or an exception event), so it gets its own claim type.
 
@@ -249,11 +250,15 @@ A span can finish OK and still say in its output that it failed, for example a t
 - `error` or `error_message` is present and not empty (not `null`, `""`, `{}` or `[]`);
 - `success` is `false`.
 
+**Tool message wrapper (v1.8).** On an automatic trace, the output of a tool that a LangGraph `ToolNode` called is `{"type": "tool", "data": {"content": "<JSON text>", ...}}`. The helper opens exactly this wrapper: `type` is `"tool"`, `data` is an object, and `data.content` is a string that holds a JSON object. It then reads the top-level keys of that object by the same three rules. The outer keys are read first. Content that is a sentence, a list or invalid JSON has no error-shaped keys, and no other nested object is searched.
+
+**Quotes from inside a JSON string (v1.8, R6).** In that wrapper the tool's JSON is stored with escaped quotes (`\"error\": \"timed out\"`), while a model may write `"error": "timed out"`. For a payload field, R6 accepts a quote that is in the returned text either as written or as JSON escapes it (`ledger.quote_forms`; the UI's highlight uses the same two forms). Other characters, spacing or case still give `quote_mismatch`.
+
 A payload that is not a JSON object, or not captured, truncated or redacted (no readable text), has no error-shaped keys.
 
 **R9b `no_reported_error`** (after R9, `reported_error` only). Keep the candidate only if (a) its suspect (else its first evidence span) is not ERROR in the version cited; (b) at least one evidence ref quotes that span's `output_payload`; (c) that output has an error-shaped key.
 
-**A5:** `reported_error` max MEDIUM. **A1** applies unchanged: on a span in a recovered retry group it becomes LOW.
+**A5:** `reported_error` max MEDIUM. **A1** applies unchanged: on a span in a recovered retry group it becomes LOW. An OK attempt that reports an error does not make an **inferred** group recovered (v1.8, `investigator.md` §4), so a claim on it, or on the failed attempt before it, keeps its priority.
 
 **Triage (§4):** an OK span whose output has an error-shaped key gets a silent-signal row with the reason `output reports status=error` (or `error`, `error_message`, `success=false`: key names only, never payload text). Silent rows already rank after ERROR rows and before recovered groups.
 

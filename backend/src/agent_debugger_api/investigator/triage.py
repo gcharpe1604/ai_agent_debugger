@@ -15,13 +15,14 @@ Flag ranking, one row per span or per retry group, best kind first:
 2. exhausted retry groups (the last attempt failed);
 3. other ERROR spans and spans that recorded an `exception` event;
 4. silent-failure signals on spans that did not fail, among them an OK span
-   whose output has an error-shaped key (`facts.reported_error_keys`;
+   whose output has an error-shaped key (`facts.reported_error`;
    `investigator-agent.md` §9.1);
 5. recovered retry groups, labelled "recovered". A recovered retry is not a
    failure, so its failed attempts (and ERROR spans below them) are never
    ranked as errors.
 The attempts of a flagged retry group are listed on the group's row and get no
-rows of their own.
+rows of their own. One exception: in an inferred group that did not recover, an
+OK attempt whose output reports an error also gets its silent-signal row.
 """
 
 from __future__ import annotations
@@ -33,8 +34,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..contracts import PayloadState, StatusCode
-from .facts import RESULT_STATUS, RetryGroup, reported_error_keys
-from .snapshot import HASH_PREFIX, READABLE_STATES
+from .facts import READABLE_STATES, RESULT_STATUS, RetryGroup, reported_error
+from .snapshot import HASH_PREFIX
 from .trace_index import TraceIndex
 
 CHARS_PER_TOKEN = 4  # the estimate the overview budget is stated in
@@ -87,7 +88,7 @@ class OverviewLimits:
 class FlaggedRow:
     rank: int  # 1 is the first span to look at
     kind: Kind
-    span_id: str  # the span the row describes; for a retry group, the attempt that decides it
+    span_id: str  # the span the row describes; for a retry group, its last ERROR attempt, or the first when it recovered
     span_ids: tuple[str, ...]  # every span the row covers: the span, or the group's attempts in order
     name: str
     operation_type: str
@@ -272,9 +273,23 @@ def _below(index: TraceIndex, span_ids: list[str]) -> set[str]:
     return found
 
 
+def _said_error(index: TraceIndex, group: RetryGroup) -> list[str]:
+    """The attempts of an inferred group that ended OK while their output reports an error.
+
+    Only a clean OK ends such a group (`facts._same_input_groups`), so these are all
+    its attempts that are not ERROR, except the last one of a group that recovered.
+    """
+    if not group.inferred:
+        return []
+    failed = group.span_ids[:-1] if group.outcome == "recovered" else group.span_ids
+    return [span_id for span_id in failed if not index.is_error(span_id)]
+
+
 def _group_reasons(index: TraceIndex, group: RetryGroup, originating: set[str], below_failed: set[str]) -> list[str]:
+    said_error = _said_error(index, group)
     attempts = ", ".join(
-        f"[{span_id}] {index.status(span_id).value}" for span_id in group.span_ids[:MAX_LISTED_ATTEMPTS]
+        f"[{span_id}] {index.status(span_id).value}" + (" but its output reports an error" if span_id in said_error else "")
+        for span_id in group.span_ids[:MAX_LISTED_ATTEMPTS]
     )
     if len(group.span_ids) > MAX_LISTED_ATTEMPTS:
         attempts += f" +{len(group.span_ids) - MAX_LISTED_ATTEMPTS} more"
@@ -284,7 +299,8 @@ def _group_reasons(index: TraceIndex, group: RetryGroup, originating: set[str], 
         + (" (inferred: same call and input made again, no retry link was recorded)" if group.inferred else ""),
     ]
     if group.outcome == "exhausted":
-        reasons.insert(0, "last attempt ERROR")
+        last_said_error = group.span_ids[-1] in said_error
+        reasons.insert(0, "last attempt OK but its output reports an error" if last_said_error else "last attempt ERROR")
         members = [span_id for span_id in group.span_ids if span_id in originating]
         if members:
             reasons.append(_Reason(f"originating error at {_ids(members)}", members[:MAX_LISTED_IDS]))
@@ -307,6 +323,7 @@ def _flags(index: TraceIndex, limits: OverviewLimits) -> list[_Flag]:
     # recovered group everything below a failed attempt.
     covered = {span_id for group in exhausted + recovered for span_id in group.span_ids}
     covered.update(span_id for spans in below_failed.values() for span_id in spans)
+    covered.difference_update(span_id for group in exhausted for span_id in _said_error(index, group))
     originating = set(index.originating_error_span_ids)
 
     errors = [s for s in index.originating_error_span_ids if s not in covered]
@@ -329,11 +346,9 @@ def _flags(index: TraceIndex, limits: OverviewLimits) -> list[_Flag]:
             signals[span_id].append(f"result status {_one_line(result, 64)!r} is not a success status")
         if span_id in outliers:
             signals[span_id].append(outliers[span_id])
-        record = index.span(span_id)
-        if not index.is_error(span_id) and record.output_state in READABLE_STATES:
-            keys = reported_error_keys(record.output_payload)
-            if keys:
-                signals[span_id].append(f"output reports {', '.join(keys)}")
+        keys = () if index.is_error(span_id) else reported_error(index.span(span_id))
+        if keys:
+            signals[span_id].append(f"output reports {', '.join(keys)}")
 
     # The first model or agent step that starts after a flagged retrieval under the same parent.
     flagged_retrievals = {
@@ -366,9 +381,9 @@ def _flags(index: TraceIndex, limits: OverviewLimits) -> list[_Flag]:
         reasons = [f"error_type {_one_line(record.error_type, 80)}"] if record.error_type else []
         flags.append(_Flag("originating_error", span_id, (span_id,), reasons + signals.get(span_id, [])))
     for group in exhausted:
-        flags.append(
-            _Flag("retry_exhausted", group.span_ids[-1], group.span_ids, _group_reasons(index, group, originating, set()))
-        )
+        last_failed = [span_id for span_id in group.span_ids if index.is_error(span_id)][-1]
+        reasons = _group_reasons(index, group, originating, set())
+        flags.append(_Flag("retry_exhausted", last_failed, group.span_ids, reasons))
     for span_id in others:
         if index.is_error(span_id):
             reason = "ERROR with an ERROR span below it"

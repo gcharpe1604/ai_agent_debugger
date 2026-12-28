@@ -21,6 +21,20 @@ To mark the whole run failed, see [Marking the run failed](/docs/sdk/trace-sessi
 
 The retries end at the first call that succeeds. If none does, the attempts are reported together as a failed retry.
 
+A call that ends `OK` but returns an error has not succeeded. The retries go on, and if no later call succeeds, the first failure is still a failure.
+
 A different input is never a retry. If the refund of one order fails and the refund of another succeeds, the first is still a failure.
 
 An inferred retry is marked as inferred, in the run's data and for the model that [investigates](/docs/product/investigation/) the run. The spans themselves are not changed, and no link between them is added.
+
+## Errors inside a result
+
+A tool can catch its own exception and return `{"error": "..."}`. Its span is then `OK`, because nothing escaped. The [investigation](/docs/product/investigation/) still points it out when the output is a JSON object with one of these at its top level:
+
+- `error` or `error_message`, not empty;
+- `status` set to `error`, `failed` or `failure`;
+- `success` set to `false`.
+
+The result of a LangGraph tool call is read the same way. An error in plain text, or deeper inside the object, is not recognised.
+
+This check needs the output to be recorded. For attempts that your code recorded with `attempt=`, only the span's status decides whether the retry recovered. To have the span itself marked `ERROR`, let the exception leave the tool.

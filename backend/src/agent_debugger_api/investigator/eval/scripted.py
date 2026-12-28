@@ -17,6 +17,7 @@ from agent_debugger_api.investigator.provider import (
 )
 
 SUFFICIENT_FALSE = re.compile(r'"sufficient":\s*false')
+ERROR_MESSAGE = re.compile(r'\\"error\\":\s*\\"([^"\\]+)\\"')  # inside a JSON string
 
 
 def turn(*calls):
@@ -171,6 +172,21 @@ def e6b_reported_error(r):
     })  # fmt: skip
 
 
+def e14_reported_error(r):
+    # The output is JSON text inside a JSON string; the quote is written as a reader would, without
+    # the backslashes.
+    span = r["refund"]
+    message = ERROR_MESSAGE.search(payload(span, "output_payload")).group(1)
+    return submit({
+        "category": "tool_failure",
+        "claim_type": "reported_error",
+        "suspicious_span_id": span["span_id"],
+        "priority": "MEDIUM",
+        "explanation": "The refund tool is OK but returned an error; the answer says the refund is approved.",
+        "evidence": [ref(span["span_id"], "output_payload", f'"error": "{message}"')],
+    })  # fmt: skip
+
+
 def script(scenario_id: str) -> list:
     if scenario_id in (
         "E1",
@@ -187,6 +203,12 @@ def script(scenario_id: str) -> list:
         return [
             turn(search("silent", "inventory service timeout")),
             step(e6b_reported_error),
+        ]
+    if scenario_id == "E14":  # no ERROR span: read the refund's output
+        return [
+            turn(list_spans("refunds", name_contains="issue_refund")),
+            step(lambda r: turn(get_span("refund", r["refunds"]["rows"][0]["span_id"], ["output"]))),
+            step(e14_reported_error),
         ]
     if (
         scenario_id == "E6c"

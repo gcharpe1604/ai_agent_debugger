@@ -26,33 +26,65 @@ RESULT_STATUS = "debugger.result.status"
 # Operations that a retry can be inferred for: calls whose input says what was asked.
 RETRYABLE_TYPES = frozenset({"tool", "model", "retrieval"})
 
+# Payload states whose text can be read.
+READABLE_STATES = frozenset({PayloadState.CAPTURED, PayloadState.TRUNCATED, PayloadState.REDACTED})
+
 # `investigator-agent.md` §9.1: an output that reports an error, read from top-level keys only.
 ERROR_STATUSES = frozenset({"error", "failed", "failure"})
 ERROR_KEYS = ("error", "error_message")
+
+
+def _json_object(text: str) -> dict:
+    """`text` parsed as a JSON object; {} for anything else."""
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _tool_message_content(data: dict) -> dict:
+    """What a tool returned, when `data` is the wrapper LangChain records around it; else {}.
+
+    Exactly `{"type": "tool", "data": {"content": "<JSON object as text>", ...}}`: the
+    output of a tool that a LangGraph `ToolNode` called.
+    """
+    message = data.get("data")
+    if data.get("type") != "tool" or not isinstance(message, dict):
+        return {}
+    content = message.get("content")
+    return _json_object(content) if isinstance(content, str) else {}
 
 
 def reported_error_keys(payload: str | None) -> tuple[str, ...]:
     """The error-shaped top-level keys of an output payload; () when there are none.
 
     The payload is parsed as JSON; only a JSON object counts, and only its
-    top-level keys are read (v1: nested objects are not searched, and the text
-    is never matched with a pattern). Error-shaped:
+    top-level keys are read. One wrapper is opened, a LangChain tool message
+    (`_tool_message_content`): there the keys are those of the object the tool
+    returned. No other nested object is searched, and the text is never
+    matched with a pattern. Error-shaped:
     - `status` a string in ERROR_STATUSES (any case), as "status=<value>";
     - `error` or `error_message` present and not empty (not null, "", {} or []),
       as the key name alone;
     - `success` exactly false, as "success=false".
     Nothing returned is free payload text (the status value is one of
     ERROR_STATUSES), so triage can show it without showing the payload.
-    Used by grounding (R9b) and triage, so both read an output the same way.
+    Used by grounding (R9b), triage and the inferred retry groups, so all read
+    an output the same way.
     """
-    if not payload:
+    data = _json_object(payload) if payload else {}
+    return _error_keys(data) or _error_keys(_tool_message_content(data))
+
+
+def reported_error(record: SpanRecord) -> tuple[str, ...]:
+    """`reported_error_keys` of a span that did not end in ERROR; () when it did, or when no output can be read."""
+    if record.status_code is StatusCode.ERROR or record.output_state not in READABLE_STATES:
         return ()
-    try:
-        data = json.loads(payload)
-    except ValueError:
-        return ()
-    if not isinstance(data, dict):
-        return ()
+    return reported_error_keys(record.output_payload)
+
+
+def _error_keys(data: dict) -> tuple[str, ...]:
     keys = []
     status = data.get("status")
     if isinstance(status, str) and status.strip().lower() in ERROR_STATUSES:
@@ -70,6 +102,8 @@ class RetryGroup(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     span_ids: tuple[str, ...]  # in attempt order; the last one decides the outcome
+    # "exhausted": the last attempt failed. In an inferred group that is an ERROR span or an OK
+    # span whose output reports an error; in a recorded group only the status is read.
     outcome: Literal["recovered", "exhausted", "no_error"]
     # How the attempts were linked. "retry_of" and "step_attempt" read what the spans
     # recorded; "same_input" is inferred (`_same_input_groups`), no link was recorded.
@@ -207,7 +241,9 @@ def _same_input_groups(
     The calls that are equal are read in time order, wherever they are in the
     tree. A group starts at an ERROR span and ends at the first OK span
     (recovered), or at the last failing attempt when there are two or more
-    (exhausted). An UNSET span is neither. Calls that overlap in time are
+    (exhausted). An OK span whose output reports an error (`reported_error`)
+    did not succeed: it goes on with the group like a failed attempt, but does
+    not start one. An UNSET span is neither. Calls that overlap in time are
     parallel work: none of them is an attempt, and they end the group before
     them. So do two calls with the same start and end: their order is unknown.
     """
@@ -257,8 +293,10 @@ def _same_input_groups(
             elif error[span_id]:
                 attempts.append(span_id)
             elif attempts and primary[span_id].status_code is StatusCode.OK:
-                groups.append((attempts + [span_id], "recovered"))
-                attempts = []
+                attempts.append(span_id)
+                if not reported_error(primary[span_id]):
+                    groups.append((attempts, "recovered"))
+                    attempts = []
         if len(attempts) > 1:
             groups.append((attempts, "exhausted"))
     return groups

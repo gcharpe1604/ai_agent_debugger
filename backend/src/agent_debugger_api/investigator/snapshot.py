@@ -29,11 +29,18 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ..contracts import PayloadState, StatusCode, TraceRead
-from .facts import RESULT_STATUS, RetryGroup, build_structure, find_retry_groups, group_versions, originating_errors
+from .facts import (
+    READABLE_STATES,
+    RESULT_STATUS,
+    RetryGroup,
+    build_structure,
+    find_retry_groups,
+    group_versions,
+    originating_errors,
+)
 
 SCHEMA_VERSION = 1
 REDACTED_MARKER = "[redacted]"
-READABLE_STATES = frozenset({PayloadState.CAPTURED, PayloadState.TRUNCATED, PayloadState.REDACTED})
 HASH_PREFIX = 12  # hex chars of content_hash shown for a conflicted span
 
 # Reduction names, in the order §3.3 applies them.
