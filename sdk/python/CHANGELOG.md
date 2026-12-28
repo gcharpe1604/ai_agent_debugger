@@ -2,11 +2,21 @@
 
 Versions of [`ai-agent-debugger-sdk`](https://pypi.org/project/ai-agent-debugger-sdk/).
 
-## Unreleased
+## 0.2.0
+
+**Know this before you use `init()`: it sends prompts, model answers, tool arguments and tool results by default.** Redaction goes by field name and does not search inside text. To send the steps, models, token counts, timing and errors without that content:
+
+```python
+from ai_agent_debugger_sdk import CaptureConfig, init
+
+debugger = init("my-agent", capture=CaptureConfig(capture_inputs=False, capture_outputs=False))
+```
+
+Error messages are text too; add `capture_errors=False` to leave them out. `TraceSession` still records only the inputs and outputs you name.
 
 ### Added
 
-- `init()`: traces LangChain, LangGraph, OpenAI and Anthropic with one call. Install the matching extra: `langchain`, `openai`, `anthropic` or `all`. **Prompts, answers and tool data are sent by default**; `CaptureConfig(capture_inputs=False, capture_outputs=False)` turns them off.
+- `init()`: traces LangChain, LangGraph, OpenAI and Anthropic with one call. Install the matching extra: `langchain`, `openai`, `anthropic` or `all`. An extra does not install the library itself.
 - `Debugger.flush(timeout)` and `Debugger.shutdown()`. Neither stops a provider that belongs to your application.
 - `DurableSpanExporter` reads OpenInference and OpenTelemetry `gen_ai.*` spans: step type, model, provider, tokens, input and output.
 
