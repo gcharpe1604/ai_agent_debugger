@@ -556,6 +556,45 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(report.summarize(rows[2:], 3)["gate"]["scenarios_pass"])
 
 
+class AutomaticTraceGraderTests(unittest.TestCase):
+    """E11 to E13: runs traced by init() alone."""
+
+    facts = {"failed_refund": FAIL}
+
+    def passed(self, sid, *findings, **more):
+        result = grade(sid, attempt(*findings, **more), self.facts)
+        self.assertTrue(result.reason)
+        return result.passed
+
+    def test_e11_nothing_above_low(self):
+        self.assertTrue(self.passed("E11"))
+        self.assertTrue(self.passed("E11", finding("recovered_failure", "LOW")))
+        self.assertFalse(self.passed("E11", finding("observed_failure", "HIGH")))
+        self.assertFalse(
+            self.passed(
+                "E11",
+                finding("recovered_failure", "LOW"),
+                finding("suspected_origin", "MEDIUM", suspect=OTHER),
+            )
+        )
+        self.assertFalse(
+            self.passed("E11", status="failed", failure_code="provider_error")
+        )
+
+    def test_e12_high_observed_failure_on_the_refund(self):
+        self.assertTrue(self.passed("E12", finding("observed_failure")))
+        self.assertFalse(self.passed("E12", finding("observed_failure", "MEDIUM")))
+        self.assertFalse(self.passed("E12", finding("observed_failure", suspect=OTHER)))
+        self.assertFalse(self.passed("E12"))
+
+    def test_e13_the_failed_refund_is_reported_above_low(self):
+        self.assertTrue(self.passed("E13", finding("observed_failure")))
+        self.assertTrue(self.passed("E13", finding("observed_failure", "MEDIUM")))
+        self.assertFalse(self.passed("E13", finding("recovered_failure", "LOW")))
+        self.assertFalse(self.passed("E13", finding("observed_failure", suspect=OTHER)))
+        self.assertFalse(self.passed("E13"))
+
+
 class SyntheticScenarioTests(unittest.TestCase):
     def test_e6b_has_no_error_and_one_tool_output_reporting_one(self):
         scenario = load_scenario("E6b", FIXTURES)
@@ -672,6 +711,9 @@ class SyntheticScenarioTests(unittest.TestCase):
             ("E2", "failed_attempt"),
             ("E3", "answer_span"),
             ("E5", "answer_span"),
+            ("E11", "failed_refund"),
+            ("E12", "failed_refund"),
+            ("E13", "failed_refund"),
         ):
             scenario = load_scenario(sid, FIXTURES)
             self.assertIn(scenario.facts[key], {r.span_id for r in scenario.records})

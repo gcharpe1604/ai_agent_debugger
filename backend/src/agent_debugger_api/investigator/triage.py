@@ -280,7 +280,8 @@ def _group_reasons(index: TraceIndex, group: RetryGroup, originating: set[str], 
         attempts += f" +{len(group.span_ids) - MAX_LISTED_ATTEMPTS} more"
     reasons = [
         _Reason(f"attempts {len(group.span_ids)}: {attempts}", group.span_ids[:MAX_LISTED_ATTEMPTS]),
-        f"grouped by {group.basis}",
+        f"grouped by {group.basis}"
+        + (" (inferred: same call and input made again, no retry link was recorded)" if group.inferred else ""),
     ]
     if group.outcome == "exhausted":
         reasons.insert(0, "last attempt ERROR")

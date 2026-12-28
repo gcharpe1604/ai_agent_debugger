@@ -18,6 +18,6 @@ uv run --directory examples/auto_traced_agent --locked python -m auto_traced_age
 
 These use a scripted model: no network besides the trace export, and no model key. `ask '<question>'` calls the real model instead and needs `ANTHROPIC_API_KEY`.
 
-Automatic spans do not say that one tool call repeats another, so the second call of `recovered` is not linked to the first.
+Automatic spans do not say that one tool call repeats another, so the second call of `recovered` is not linked to the first. The backend infers the retry from their identical input.
 
 Tests: `uv run --directory examples/auto_traced_agent --locked --extra test python -m pytest -q`.

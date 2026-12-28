@@ -171,7 +171,9 @@ class TraceIndex:
         self.conflicted_span_ids = tuple(sorted(grouped.conflicted))
 
         self.originating_error_span_ids = tuple(originating_errors(structure, grouped.error))
-        retry_groups, dangling = find_retry_groups(grouped.primary, grouped.error, structure.position)
+        retry_groups, dangling = find_retry_groups(
+            grouped.primary, grouped.error, grouped.conflicted, structure.position
+        )
         self.retry_groups = retry_groups
         self.dangling_retry_span_ids = tuple(dangling)
         self._retry_group = {span_id: group for group in retry_groups for span_id in group.span_ids}

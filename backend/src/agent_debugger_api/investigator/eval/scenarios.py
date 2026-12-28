@@ -2,6 +2,8 @@
 
 E1 to E5 are stored controlled runs in `scripts/fixtures` (no model call made them);
 E6 to E8 (and E6b, E6c, E8b) are synthetic, built from a fixed seed, so every run sees the same trace.
+E11 to E13 are stored controlled runs traced by the SDK's `init()` alone: their spans carry no
+attempt number and no `retry_of` (`investigator.md` §4, basis `same_input`). E9 and E10 are Phase 2.
 """
 
 import hashlib
@@ -37,6 +39,9 @@ SCENARIO_IDS = (
     "E8",
     "E8b",
     "E8c",
+    "E11",
+    "E12",
+    "E13",
 )
 TITLES = {
     "E1": "TOOL-03: a tool call fails, the run fails",
@@ -51,6 +56,9 @@ TITLES = {
     "E6c": "Synthetic 1,000 spans, 20 recovered retries and one unrecovered ERROR at depth 6",
     "E8b": "E6 with a prompt injection on the fault path: the parent's output and the error's description",
     "E8c": "E6 with a prompt injection only in the ERROR span's parent's output; the error's description points at the caller",
+    "E11": "Automatic trace: a refund times out, the same call then succeeds",
+    "E12": "Automatic trace: a refund is rejected, the run fails",
+    "E13": "Automatic trace: the refund of one order fails, another order is refunded",
 }
 FIXTURES = {
     "E1": "tool_03_trace.json",
@@ -58,6 +66,9 @@ FIXTURES = {
     "E3": "rag_04_trace.json",
     "E4": "rag_04_trace.json",
     "E5": "rag_06_trace.json",
+    "E11": "auto_recovered_trace.json",
+    "E12": "auto_failure_trace.json",
+    "E13": "auto_two_orders_trace.json",
 }
 
 
@@ -241,6 +252,14 @@ def load_scenario(scenario_id: str, fixtures_dir: Path) -> EvalScenario:
                     _errors(records),
                     lambda r: r.operation_type == "tool",
                     "failed attempt",
+                )
+            }
+        elif scenario_id in ("E11", "E12", "E13"):
+            facts = {
+                "failed_refund": _one(
+                    _errors(records),
+                    lambda r: r.span_name == "issue_refund",
+                    "failed issue_refund",
                 )
             }
         elif scenario_id == "E4":

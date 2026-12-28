@@ -214,7 +214,9 @@ class _Trace:
         self.order, self.depth, self.position = structure.order, structure.depth, structure.position
 
         self.originating = originating_errors(structure, self.error)
-        self.retry_groups, self.dangling = find_retry_groups(self.primary, self.error, self.position)
+        self.retry_groups, self.dangling = find_retry_groups(
+            self.primary, self.error, self.conflicted, self.position
+        )
         self._decisive()
 
     def key(self, span_id: str) -> tuple[int, str]:

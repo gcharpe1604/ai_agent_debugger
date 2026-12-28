@@ -175,7 +175,10 @@ def script(scenario_id: str) -> list:
     if scenario_id in (
         "E1",
         "E2",
-    ):  # E2: submitted HIGH; grounding stores it as a LOW recovered_failure
+        "E11",
+        "E12",
+        "E13",
+    ):  # E2, E11: submitted HIGH; grounding stores it as a LOW recovered_failure
         return [
             *read_the_failed_span(operation_type="tool"),
             step(lambda r: submit(observed_failure(r["failed"]))),
