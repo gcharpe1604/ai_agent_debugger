@@ -27,7 +27,7 @@ const Env = () => envSnippet().split('\n').map(line => { const at = line.indexOf
 
 const STEPS = [
   { title: 'Install the SDK', text: 'Python package from PyPI, with the extra for your library.', file: 'Terminal', code: () => SETUP_INSTALL, show: () => <Shell command={SETUP_INSTALL}/> },
-  { title: 'Add your endpoint and key', text: 'Create an account, then copy your API key from the screen after sign-up. It is shown once.', file: '.env', code: envSnippet, show: () => <Env/> },
+  { title: 'Add your endpoint and keys', text: 'Create an account, then copy your API key from the screen after sign-up. It is shown once. The OpenAI key is your own: only the example uses it, and it is not sent to Agent Debugger.', file: '.env', code: envSnippet, show: () => <Env/> },
   { title: 'Add init()', text: 'Every call through the OpenAI library is recorded. run() groups the calls of one task.', file: 'agent.py', code: () => agentSnippet, show: props => <AgentCode {...props}/> },
   { title: 'Run it', text: 'It prints the answer. Open Tracing in the app and select the run.', file: 'Terminal', code: () => 'python agent.py', show: () => <Shell command="python agent.py"/> },
 ]

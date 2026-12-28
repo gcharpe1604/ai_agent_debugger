@@ -22,8 +22,10 @@ export function ingestEndpoint() {
   return `${origin}/api/v1/traces`
 }
 
+// The last line is for agentSnippet's own OpenAI call; the SDK does not read it.
 export const envSnippet = () => `AGENT_DEBUGGER_ENDPOINT=${ingestEndpoint()}
-AGENT_DEBUGGER_API_KEY=adbg_sk_...`
+AGENT_DEBUGGER_API_KEY=adbg_sk_...
+OPENAI_API_KEY=sk-...`
 
 // The same code as the docs quickstart and the first example of sdk/python/README.md (tested).
 export const agentSnippet = `from dotenv import load_dotenv

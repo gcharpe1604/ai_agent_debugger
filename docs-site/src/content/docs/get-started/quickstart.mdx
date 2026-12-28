@@ -23,22 +23,25 @@ Traces hold content. Prompts, model answers, tool arguments and tool results are
 
 2. **Install the SDK**
 
-   Name the library your agent uses: `langchain` (also for LangGraph), `openai` or `anthropic`.
-
    ```sh title="Terminal"
-   pip install "ai-agent-debugger-sdk[openai]"
+   pip install "ai-agent-debugger-sdk[openai]" openai python-dotenv
    ```
 
-   Several work too (`[langchain,openai]`), and `[all]` is all three. The example below also uses `python-dotenv` to read a `.env` file: `pip install python-dotenv`. Plain environment variables work just as well.
+   The name in brackets is the library to trace: `langchain` (also for LangGraph), `openai` or `anthropic`. Several work too (`[langchain,openai]`), and `[all]` is all three. It adds what the SDK needs to trace that library, not the library itself, so the example below also installs `openai`.
+
+   `python-dotenv` reads the `.env` file of the next step. Plain environment variables work just as well.
 
 3. **Point it at your server**
 
    ```ini title=".env"
    AGENT_DEBUGGER_ENDPOINT=https://ai-agent-debugger.duckdns.org/api/v1/traces
    AGENT_DEBUGGER_API_KEY=adbg_sk_...
+   OPENAI_API_KEY=sk-...
    ```
 
-   That is the hosted instance. On your own server, use `https://<your-host>/api/v1/traces`.
+   The endpoint is the hosted instance. On your own server, use `https://<your-host>/api/v1/traces`.
+
+   `OPENAI_API_KEY` is your own OpenAI key. Only the example uses it, to call the model; it is not sent to Agent Debugger.
 
    The endpoint must end in `/api/v1/traces` and use `https` (plain `http` is allowed only for `localhost`/`127.0.0.1`). Keep `.env` out of version control.
 

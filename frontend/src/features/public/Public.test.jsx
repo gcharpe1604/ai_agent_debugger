@@ -253,7 +253,8 @@ describe('public routes', () => {
     expect(writeText).toHaveBeenLastCalledWith(SETUP_INSTALL)
     await act(async () => { tabs[1].click() })
     expect(code()).toBe(envSnippet())
-    expect(envSnippet()).toMatch(/^AGENT_DEBUGGER_ENDPOINT=http:\/\/localhost(:\d+)?\/api\/v1\/traces\n/)
+    expect(envSnippet()).toMatch(/^AGENT_DEBUGGER_ENDPOINT=http:\/\/localhost(:\d+)?\/api\/v1\/traces\nAGENT_DEBUGGER_API_KEY=adbg_sk_\.\.\.\nOPENAI_API_KEY=sk-\.\.\.$/)
+    expect(tabs[1].textContent).toContain('it is not sent to Agent Debugger')
     await act(async () => { within(await region(HERO)).getByRole('button', { name: 'Copy install command' }).click() })
     expect(writeText).toHaveBeenLastCalledWith(SDK_INSTALL)
   })
@@ -266,10 +267,13 @@ describe('public routes', () => {
     expect(SDK_INSTALL).toBe('pip install "ai-agent-debugger-sdk[openai]"')
   })
 
-  it('has the code of the docs quickstart and of the PyPI page', () => {
+  it('has the code and install line of the docs quickstart and of the PyPI page, and the .env keys of the docs', () => {
     const plain = text => text.replaceAll('\r\n', '\n').replace(/^ {3}(?=.)/gm, '')
-    expect(plain(readFileSync('../docs-site/src/content/docs/get-started/quickstart.mdx', 'utf8'))).toContain(`\n${agentSnippet}\n\`\`\``)
-    expect(readFileSync('../sdk/python/README.md', 'utf8').replaceAll('\r\n', '\n').match(/```python\n([\s\S]*?)\n```/)[1]).toBe(agentSnippet)
+    const docs = plain(readFileSync('../docs-site/src/content/docs/get-started/quickstart.mdx', 'utf8')), pypi = readFileSync('../sdk/python/README.md', 'utf8').replaceAll('\r\n', '\n')
+    expect(docs).toContain(`\n${agentSnippet}\n\`\`\``)
+    expect(pypi.match(/```python\n([\s\S]*?)\n```/)[1]).toBe(agentSnippet)
+    for (const text of [docs, pypi]) expect(text).toContain(`\n${SETUP_INSTALL}\n\`\`\``)
+    expect(docs).toContain(`\n${envSnippet().split('\n').slice(1).join('\n')}\n\`\`\``)
   })
 
   it('links the code to the span it records', async () => {
