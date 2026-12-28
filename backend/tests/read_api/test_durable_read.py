@@ -405,6 +405,26 @@ class DurableReadClickHouseTests(ClickHouseTestCase, _FirstErrorCases, _ApiCase)
         self.assertEqual(retry["retry_of"]["status"], {"code": "ERROR"})
         self.assertEqual(retry["versions"][0]["retry_of_span_id"], CHILD)
 
+    def test_an_inferred_retry_sets_the_flag_and_is_never_a_recorded_link(self):
+        t = trace(0xB02)
+        base = T0 + 12 * HOUR
+        same = dict(trace_id=t, parent_span_id=ROOT, span_name="issue_refund", operation_type="tool",
+                    input_state="captured", input_payload='"ORD-300"')
+        self.store.insert_spans([
+            span(trace_id=t, started_at=base, ended_at=base + 100),
+            span(**same, span_id=CHILD, started_at=base + 10, ended_at=base + 20, status_code="ERROR"),
+            span(**same, span_id=RETRY, started_at=base + 20, ended_at=base + 30),
+        ])
+        body = self.get(f"{RUNS}/{t}").json()
+        expected = [{"span_ids": [CHILD, RETRY], "outcome": "recovered", "basis": "same_input", "inferred": True}]
+        self.assertEqual(body["run"]["retry_groups"], expected)
+        self.assertTrue(body["run"]["recorded_recovered_retry"])
+        self.assertEqual({s["retry_of_span_id"] for s in body["spans"]}, {None})
+        for span_id in (CHILD, RETRY):
+            read = self.get(f"{RUNS}/{t}/spans/{span_id}").json()
+            self.assertEqual((read["retry_of"], read["retries"]), (None, []))
+            self.assertEqual(read["run"]["retry_groups"], expected)
+
     def test_conflicted_span_read_returns_every_version_with_its_payload(self):
         t = trace(0xB01)
         base = T0 + 11 * HOUR

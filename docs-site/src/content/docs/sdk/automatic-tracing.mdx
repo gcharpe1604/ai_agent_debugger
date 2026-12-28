@@ -64,8 +64,7 @@ Everything inside belongs to one run. Without `run()`, a LangGraph graph is a ru
 These are **not** seen automatically:
 
 - your own functions, including plain functions you use as tools without LangChain;
-- your own HTTP calls to a model, and clients of other providers;
-- that one tool call is a retry of an earlier one. Both are recorded, but not linked.
+- your own HTTP calls to a model, and clients of other providers.
 
 Record them yourself:
 
@@ -79,6 +78,12 @@ def search_orders(customer):
 ```
 
 There are also `debugger.model(...)`, `debugger.retrieval(...)` and `debugger.agent(...)`. The span appears below the node or tool it runs in. `set_input` and `set_output` take plain data: dicts, lists, text and numbers.
+
+## Retries
+
+Automatic spans do not say that one call is a retry of another. Agent Debugger recognises it from the recorded inputs: when a tool, model or retrieval call fails and the same call with the same input succeeds later, the failure counts as a recovered retry.
+
+This needs recorded inputs. With `capture_inputs=False`, or when the input was cut or a field in it was redacted, the failed call is reported as a failure. See [Errors and recovered retries](/docs/concepts/errors-and-retries/#how-a-retry-is-recognised) for the exact rule.
 
 ## Short-lived jobs
 

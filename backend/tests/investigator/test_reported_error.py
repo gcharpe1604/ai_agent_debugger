@@ -38,6 +38,14 @@ TOOL = 3
 TIMEOUT = '{"status": "error", "message": "inventory service timeout"}'
 
 
+def wrapped(content):
+    """A tool's output as LangChain records it when a LangGraph `ToolNode` made the call."""
+    return json.dumps({
+        "type": "tool",
+        "data": {"content": content, "name": "issue_refund", "status": "success"},
+    })
+
+
 class ReportedErrorKeysTests(unittest.TestCase):
     def test_error_shaped_top_level_keys(self):
         cases = {
@@ -78,6 +86,53 @@ class ReportedErrorKeysTests(unittest.TestCase):
         ):
             with self.subTest(payload=payload):
                 self.assertEqual(reported_error_keys(payload), ())
+
+    def test_the_object_a_tool_node_wraps_is_read(self):
+        cases = {
+            '{"error": "boom"}': ("error",),
+            '{"error_message": "boom"}': ("error_message",),
+            '{"success": false}': ("success=false",),
+            '{"status": "failed"}': ("status=failed",),
+            '{"refunded": 75}': (),
+            '{"error": null}': (),
+            '{"result": {"error": "nested"}}': (),
+            "The error is that the payment failed": (),
+            '[{"error": "boom"}]': (),
+            '"error"': (),
+            '{"error": "boom"': (),
+            "": (),
+            wrapped('{"error": "boom"}'): (),  # one wrapper is opened, not two
+        }
+        for content, keys in cases.items():
+            with self.subTest(content=content):
+                self.assertEqual(reported_error_keys(wrapped(content)), keys)
+
+    def test_only_that_wrapper_is_opened(self):
+        content = '{"error": "boom"}'
+        for payload in (
+            {"data": {"content": content}},
+            {"type": "ai", "data": {"content": content}},
+            {"type": "tool", "data": [{"content": content}]},
+            {"type": "tool", "data": content},
+            {"type": "tool", "data": {"error": "boom"}},
+            {"type": "tool", "data": {"content": {"error": "boom"}}},
+            {"type": "tool", "data": {"text": content}},
+            {"type": "tool", "content": content},
+            {"messages": [json.loads(wrapped(content))]},
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(reported_error_keys(json.dumps(payload)), ())
+
+    def test_an_error_beside_the_data_key_still_counts(self):
+        for data in ({"content": '{"refunded": 75}'}, {"id": 4}, None):
+            with self.subTest(data=data):
+                payload = json.dumps({"type": "tool", "data": data, "error": "boom"})
+                self.assertEqual(reported_error_keys(payload), ("error",))
+
+    def test_json_too_deep_to_parse_has_no_keys(self):
+        deep = "[" * 100_000
+        self.assertEqual(reported_error_keys(deep), ())
+        self.assertEqual(reported_error_keys(wrapped(deep)), ())
 
     def test_returns_no_free_payload_text(self):
         self.assertEqual(
@@ -153,6 +208,23 @@ class R9bTests(unittest.TestCase):
 
     def test_kept_on_an_ok_span_whose_output_reports_an_error(self):
         self.assert_kept(tool_trace(output=TIMEOUT), reported())
+
+    def test_kept_on_a_wrapped_output_however_the_quote_is_escaped(self):
+        records = tool_trace(output=wrapped('{"error": "payment timed out", "id": 4}'))
+        for quote in (
+            '"error": "payment timed out"',  # as the tool returned it
+            '\\"error\\": \\"payment timed out\\"',  # as the payload stores it
+            "payment timed out",
+        ):
+            with self.subTest(quote=quote):
+                self.assert_kept(records, reported(quote=quote))
+        for quote in ('"error": "payment failed"', '"error":"payment timed out"'):
+            with self.subTest(quote=quote):
+                self.assert_rejected(records, reported(quote=quote), "quote_mismatch")
+
+    def test_rejected_on_a_wrapped_output_without_an_error(self):
+        records = tool_trace(output=wrapped('{"refunded": 75}'))
+        self.assert_rejected(records, reported(quote='"refunded": 75'))
 
     def test_success_false_is_kept(self):
         self.assert_kept(

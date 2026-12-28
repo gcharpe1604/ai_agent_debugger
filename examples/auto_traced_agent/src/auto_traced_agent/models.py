@@ -43,6 +43,14 @@ SCENARIOS = {
             AIMessage(content="Your 75 credits for the keyboard are on their way."),
         ],
     ),
+    "swallowed": (
+        "Please refund order ORD-300.",
+        [
+            _call("issue_refund", "ORD-300", "call-1"),
+            # The tool returned an error. The model says the refund went through.
+            AIMessage(content="Your refund of 75 credits for the keyboard is approved."),
+        ],
+    ),
 }
 
 

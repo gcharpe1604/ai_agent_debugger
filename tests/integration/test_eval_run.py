@@ -123,6 +123,31 @@ class ScriptedEvalTests(unittest.TestCase):
         ):
             self.assertIn(key, e2)
 
+    def test_an_automatic_run_that_recovered_is_lowered_and_a_failed_one_is_not(self):
+        # The scripts submit the same HIGH observed_failure for all three: the difference is made by code.
+        _, data, _, _ = self.run_eval("--scenarios", "E11,E12,E13", "--runs", "1")
+        self.assertEqual(
+            [(r["scenario"], r["passed"], r["reason"]) for r in data["runs"]],
+            [
+                ("E11", True, "nothing above LOW; kept: recovered_failure/LOW"),
+                ("E12", True, "observed_failure above LOW on issue_refund"),
+                ("E13", True, "the failed refund is reported above LOW"),
+            ],
+        )
+
+    def test_an_error_a_tool_returned_as_its_result_is_reported(self):
+        _, data, _, _ = self.run_eval("--scenarios", "E14", "--runs", "1")
+        (run,) = data["runs"]
+        self.assertEqual(
+            (run["passed"], run["kept"], run["rejected"], run["reason"]),
+            (
+                True,
+                1,
+                0,
+                "a finding above LOW cites the refund that returned an error",
+            ),
+        )
+
     def test_a_broken_scenario_is_recorded_and_the_next_one_still_runs(self):
         original = run_eval.scripted_provider
         run_eval.scripted_provider = lambda sid: (

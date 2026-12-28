@@ -1,4 +1,4 @@
-"""The three controlled runs, as a separate process sends them."""
+"""The four controlled runs, as a separate process sends them."""
 
 import json
 import os
@@ -100,6 +100,21 @@ def test_recovered(run):
     assert json.loads(first["error_payload"])["type"].endswith(".PaymentTimeout")
     [root] = of_type(spans, "run")
     assert root["status"]["code"] == "OK"
+
+
+def test_swallowed(run):
+    result, spans = run("run", "swallowed")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert "approved" in result.stdout
+    check_tree(spans)
+    # Nothing failed as far as the statuses say; only the refund's output does.
+    assert {span["status"]["code"] for span in spans} == {"OK"}
+    [refund] = of_type(spans, "tool")
+    message = json.loads(refund["output_payload"])
+    assert message["type"] == "tool"
+    assert json.loads(message["data"]["content"]) == {
+        "error": "the payment service did not answer in time"
+    }
 
 
 def test_without_an_endpoint_the_agent_runs_the_same(run):

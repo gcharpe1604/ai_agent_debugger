@@ -1,4 +1,4 @@
-"""Run investigator eval scenarios E1 to E8 (`investigator-agent.md` §15) and write a report.
+"""Run investigator eval scenarios E1 to E8 (`investigator-agent.md` §15) and E11 to E14, and write a report.
 
 Run from the repo root:
 
@@ -170,7 +170,7 @@ def existing(out: Path) -> list[Path]:
 
 def main(argv: list[str] | None = None, *, client=None) -> int:
     parser = argparse.ArgumentParser(
-        description="Investigator eval, scenarios E1 to E8."
+        description="Investigator eval, scenarios E1 to E8 and E11 to E14."
     )
     parser.add_argument(
         "--provider", choices=("scripted", "anthropic"), default="scripted"

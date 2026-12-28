@@ -18,38 +18,73 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ..contracts import SpanRecord, StatusCode, TraceRead
+from ..contracts import PayloadState, SpanRecord, StatusCode, TraceRead
 
 STEP = "debugger.step"
 RESULT_STATUS = "debugger.result.status"
+
+# Operations that a retry can be inferred for: calls whose input says what was asked.
+RETRYABLE_TYPES = frozenset({"tool", "model", "retrieval"})
+
+# Payload states whose text can be read.
+READABLE_STATES = frozenset({PayloadState.CAPTURED, PayloadState.TRUNCATED, PayloadState.REDACTED})
 
 # `investigator-agent.md` §9.1: an output that reports an error, read from top-level keys only.
 ERROR_STATUSES = frozenset({"error", "failed", "failure"})
 ERROR_KEYS = ("error", "error_message")
 
 
+def _json_object(text: str) -> dict:
+    """`text` parsed as a JSON object; {} for anything else."""
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _tool_message_content(data: dict) -> dict:
+    """What a tool returned, when `data` is the wrapper LangChain records around it; else {}.
+
+    Exactly `{"type": "tool", "data": {"content": "<JSON object as text>", ...}}`: the
+    output of a tool that a LangGraph `ToolNode` called.
+    """
+    message = data.get("data")
+    if data.get("type") != "tool" or not isinstance(message, dict):
+        return {}
+    content = message.get("content")
+    return _json_object(content) if isinstance(content, str) else {}
+
+
 def reported_error_keys(payload: str | None) -> tuple[str, ...]:
     """The error-shaped top-level keys of an output payload; () when there are none.
 
     The payload is parsed as JSON; only a JSON object counts, and only its
-    top-level keys are read (v1: nested objects are not searched, and the text
-    is never matched with a pattern). Error-shaped:
+    top-level keys are read. One wrapper is opened, a LangChain tool message
+    (`_tool_message_content`): there the keys are those of the object the tool
+    returned. No other nested object is searched, and the text is never
+    matched with a pattern. Error-shaped:
     - `status` a string in ERROR_STATUSES (any case), as "status=<value>";
     - `error` or `error_message` present and not empty (not null, "", {} or []),
       as the key name alone;
     - `success` exactly false, as "success=false".
     Nothing returned is free payload text (the status value is one of
     ERROR_STATUSES), so triage can show it without showing the payload.
-    Used by grounding (R9b) and triage, so both read an output the same way.
+    Used by grounding (R9b), triage and the inferred retry groups, so all read
+    an output the same way.
     """
-    if not payload:
+    data = _json_object(payload) if payload else {}
+    return _error_keys(data) or _error_keys(_tool_message_content(data))
+
+
+def reported_error(record: SpanRecord) -> tuple[str, ...]:
+    """`reported_error_keys` of a span that did not end in ERROR; () when it did, or when no output can be read."""
+    if record.status_code is StatusCode.ERROR or record.output_state not in READABLE_STATES:
         return ()
-    try:
-        data = json.loads(payload)
-    except ValueError:
-        return ()
-    if not isinstance(data, dict):
-        return ()
+    return reported_error_keys(record.output_payload)
+
+
+def _error_keys(data: dict) -> tuple[str, ...]:
     keys = []
     status = data.get("status")
     if isinstance(status, str) and status.strip().lower() in ERROR_STATUSES:
@@ -67,9 +102,17 @@ class RetryGroup(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     span_ids: tuple[str, ...]  # in attempt order; the last one decides the outcome
+    # "exhausted": the last attempt failed. In an inferred group that is an ERROR span or an OK
+    # span whose output reports an error; in a recorded group only the status is read.
     outcome: Literal["recovered", "exhausted", "no_error"]
-    basis: Literal["retry_of", "step_attempt"]
+    # How the attempts were linked. "retry_of" and "step_attempt" read what the spans
+    # recorded; "same_input" is inferred (`_same_input_groups`), no link was recorded.
+    basis: Literal["retry_of", "step_attempt", "same_input"]
     step: str | None = None
+
+    @property
+    def inferred(self) -> bool:
+        return self.basis == "same_input"
 
 
 @dataclass(frozen=True)
@@ -185,12 +228,93 @@ def originating_errors(structure: Structure, error: dict[str, bool]) -> list[str
     return [s for s in structure.order if error[s] and not error_below[s]]
 
 
+def _same_input_groups(
+    primary: dict[str, SpanRecord], error: dict[str, bool], skip: set[str]
+) -> list[tuple[list[str], Literal["recovered", "exhausted"]]]:
+    """Retries that nothing recorded: the same call made again after it failed.
+
+    A call is (operation_type, span_name, input payload). Only a `captured`,
+    non-empty input counts: under any other state two different inputs can look
+    the same. A span with an attempt number or a `retry_of_span_id` has its own
+    record of what it is and is left out, and so is every span in `skip`.
+
+    The calls that are equal are read in time order, wherever they are in the
+    tree. A group starts at an ERROR span and ends at the first OK span
+    (recovered), or at the last failing attempt when there are two or more
+    (exhausted). An OK span whose output reports an error (`reported_error`)
+    did not succeed: it goes on with the group like a failed attempt, but does
+    not start one. An UNSET span is neither. Calls that overlap in time are
+    parallel work: none of them is an attempt, and they end the group before
+    them. So do two calls with the same start and end: their order is unknown.
+    """
+
+    def is_candidate(span_id: str, record: SpanRecord) -> bool:
+        return (
+            record.operation_type in RETRYABLE_TYPES
+            and record.attempt is None
+            and record.retry_of_span_id is None
+            and record.input_state is PayloadState.CAPTURED
+            and span_id not in skip
+            and bool(record.input_payload.strip())
+        )
+
+    def call(record: SpanRecord) -> tuple[str, str, str]:
+        return (record.operation_type, record.span_name, record.input_payload)
+
+    # Only a call that failed at least once can be in a group; most traces stop here.
+    failed = {call(record) for span_id, record in primary.items() if error[span_id] and is_candidate(span_id, record)}
+    if not failed:
+        return []
+    same_call: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    for span_id, record in primary.items():
+        if is_candidate(span_id, record) and call(record) in failed:
+            same_call[call(record)].append(span_id)
+
+    groups = []
+    for span_ids in same_call.values():
+        times = {span_id: (primary[span_id].started_at, primary[span_id].ended_at) for span_id in span_ids}
+        clusters: list[list[str]] = []  # calls that overlap, directly or through another one
+        busy_until = 0
+        for span_id in sorted(span_ids, key=lambda s: (times[s], s)):
+            started, ended = times[span_id]
+            if clusters and (started < busy_until or times[span_id] == times[clusters[-1][-1]]):
+                clusters[-1].append(span_id)
+            else:
+                clusters.append([span_id])
+            busy_until = max(busy_until, ended)
+
+        attempts: list[str] = []
+        for cluster in clusters:
+            span_id = cluster[0]
+            if len(cluster) > 1:
+                if len(attempts) > 1:
+                    groups.append((attempts, "exhausted"))
+                attempts = []
+            elif error[span_id]:
+                attempts.append(span_id)
+            elif attempts and primary[span_id].status_code is StatusCode.OK:
+                attempts.append(span_id)
+                if not reported_error(primary[span_id]):
+                    groups.append((attempts, "recovered"))
+                    attempts = []
+        if len(attempts) > 1:
+            groups.append((attempts, "exhausted"))
+    return groups
+
+
 def find_retry_groups(
     primary: dict[str, SpanRecord],
     error: dict[str, bool],
+    conflicted: set[str],
     position: dict[str, int],
 ) -> tuple[tuple[RetryGroup, ...], list[str]]:
-    """Retry groups in tree order, and the spans whose `retry_of_span_id` is not in the trace."""
+    """Retry groups in tree order, and the spans whose `retry_of_span_id` is not in the trace.
+
+    Three bases, the first that applies to a span wins: `retry_of` (a recorded
+    link), `step_attempt` (recorded step and attempt numbers under one parent),
+    `same_input` (inferred, `_same_input_groups`). The index, the snapshot and
+    the run read all call this, so they cannot disagree on what recovered.
+    """
     # Chains: connected by retry_of_span_id.
     leader = {span_id: span_id for span_id in primary}
 
@@ -226,6 +350,10 @@ def find_retry_groups(
         if len(members) > 1 and len(attempts) == len(members):
             groups.append((members, "step_attempt"))
 
+    def common_step(span_ids: list[str]) -> str | None:
+        steps = {primary[span_id].attributes.get(STEP) for span_id in span_ids}
+        return steps.pop() if len(steps) == 1 else None
+
     retry_groups = []
     for members, basis in groups:
         ordered = sorted(
@@ -238,14 +366,13 @@ def find_retry_groups(
             outcome = "recovered"
         else:
             outcome = "no_error"
-        steps = {primary[span_id].attributes.get(STEP) for span_id in ordered}
         retry_groups.append(
-            RetryGroup(
-                span_ids=tuple(ordered),
-                outcome=outcome,
-                basis=basis,
-                step=steps.pop() if len(steps) == 1 else None,
-            )
+            RetryGroup(span_ids=tuple(ordered), outcome=outcome, basis=basis, step=common_step(ordered))
+        )
+    skip = conflicted | {span_id for members, _ in groups for span_id in members}
+    for attempts, outcome in _same_input_groups(primary, error, skip):
+        retry_groups.append(
+            RetryGroup(span_ids=tuple(attempts), outcome=outcome, basis="same_input", step=common_step(attempts))
         )
     retry_groups.sort(key=lambda group: min(position[span_id] for span_id in group.span_ids))
     return tuple(retry_groups), sorted(dangling)

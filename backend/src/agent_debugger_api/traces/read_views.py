@@ -7,7 +7,8 @@ JavaScript number (2^53), and the frontend does its arithmetic in BigInt.
 
 from __future__ import annotations
 
-from agent_debugger_api.contracts import RunSummary, StatusCode, StoredSpan
+from agent_debugger_api.contracts import RunSummary, StatusCode, StoredSpan, TraceRead
+from agent_debugger_api.investigator.facts import RetryGroup, find_retry_groups, group_versions
 from agent_debugger_api.traces.reconstruction import Reconstruction, TreeNode, error_leaves
 
 
@@ -37,6 +38,13 @@ def run_from_summary(run: RunSummary) -> dict:
     }
 
 
+def retry_groups(tree: Reconstruction) -> tuple[RetryGroup, ...]:
+    """The run's retry groups, from the function the investigator uses (`investigator/facts.py`)."""
+    grouped = group_versions(TraceRead(tuple(v for n in tree.nodes for v in n.versions), frozenset()))
+    position = {node.span_id: index for index, node in enumerate(tree.nodes)}
+    return find_retry_groups(grouped.primary, grouped.error, grouped.conflicted, position)[0]
+
+
 def run_from_tree(trace_id: str, tree: Reconstruction) -> dict:
     """The same summary computed from one trace, plus what only a full read knows."""
     nodes = tree.nodes
@@ -51,12 +59,7 @@ def run_from_tree(trace_id: str, tree: Reconstruction) -> dict:
     def errored(node: TreeNode) -> bool:
         return any(v.record.status_code is StatusCode.ERROR for v in node.versions)
 
-    recovered = any(
-        n.placement.record.status_code is StatusCode.OK
-        and n.placement.record.retry_of_span_id in by_id
-        and errored(by_id[n.placement.record.retry_of_span_id])
-        for n in nodes
-    )
+    groups = retry_groups(tree)
     return {
         "trace_id": trace_id,
         "name": record.span_name if record else None,
@@ -70,7 +73,19 @@ def run_from_tree(trace_id: str, tree: Reconstruction) -> dict:
         "error_span_count": sum(errored(n) for n in nodes),
         "root_span_id": root.span_id if root else None,
         "conflicted": any(len(n.versions) > 1 for n in nodes),
-        "recorded_recovered_retry": recovered,
+        # Some retry recovered. The name predates inferred groups: `retry_groups` says which kind it was.
+        "recorded_recovered_retry": any(group.outcome == "recovered" for group in groups),
+        # `inferred`: no retry was recorded, the same call was made again after it failed. An inferred
+        # retry is never given as `retry_of_span_id`, `retry_of` or `retries`, which are recorded links.
+        "retry_groups": [
+            {
+                "span_ids": list(group.span_ids),
+                "outcome": group.outcome,
+                "basis": group.basis,
+                "inferred": group.inferred,
+            }
+            for group in groups
+        ],
         "first_error": None
         if first is None
         else {

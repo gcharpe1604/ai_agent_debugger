@@ -115,7 +115,7 @@ If a traced step raises, its exception message is stored with the run; see [Exce
 
 ## Try the example agents
 
-`examples/auto_traced_agent` in the repository is a LangGraph agent traced with `init()` and `run()` alone. Its three controlled runs (a success, a failure, a recovered failure) need no model key.
+`examples/auto_traced_agent` in the repository is a LangGraph agent traced with `init()` and `run()` alone. Its four controlled runs (a success, a failure, a recovered failure, a failure the tool hides in its result) need no model key.
 
 Four more use `TraceSession`: `tool_task_agent`, `rag_agent`, `langgraph_workflow_agent` and `research_planning_agent`. Each loads the nearest `.env` at start and has controlled scenarios that need no model key, including failures and recovered retries:
 

@@ -118,7 +118,17 @@ These are `analysis-engine.md` §8 structural checks. They are inputs to the mod
 - **Structure:** missing root, orphans (parent not in trace), multiple roots, cycles, conflicted spans. Needs a parent index; `traces/reconstruction.py` is empty **[C4]**.
 - **Originating errors:** `ERROR` spans with no `ERROR` descendant (same rule as `first_error` in the local run summary).
 - **Retry groups:** a group is a chain connected by `retry_of_span_id`. Fallback when no chain exists: spans with the same parent, the same `attributes["debugger.step"]` and distinct `attempt` values **[A]**. Two retrieval spans with no step/attempt (RAG-05's query refinement) are not a retry group.
-- **Group outcome**, by the attempt with the highest `attempt` (tie: latest `started_at`):
+- **Inferred retry groups, basis `same_input`** (user request 2026-12-28): for spans that recorded neither, such as those of the SDK's `init()`. It runs after the two bases above and only on spans they left out. Spans form a group when all of this holds:
+  - same `operation_type` (`tool`, `model` or `retrieval`) and same `span_name`; the parent may differ, because LangGraph puts each attempt under its own `tools` node;
+  - identical `input_payload`, not empty, with `input_state = captured`. Under `redacted` or `truncated` two different inputs can look the same;
+  - no `attempt`, no `retry_of_span_id`, and no conflicting versions;
+  - each attempt starts at or after the end of the one before. Calls that overlap, or that have the same start and end, are parallel work: none of them is an attempt, and they end the group before them.
+
+  A group starts at an `ERROR` span and ends at the first `OK` span (`recovered`), or at the last failing attempt when there are at least two (`exhausted`). An `OK` span whose output reports an error (`facts.reported_error`, `investigator-agent.md` §9.1) did not succeed: it continues the group like a failed attempt, but does not start one. So `ERROR`, OK-with-error is `exhausted`, and a later clean `OK` still makes the group `recovered`. In an `exhausted` group the overview also gives such a span its own silent-signal row, next to the group's row at the last `ERROR` attempt. An `UNSET` span is neither. Repeated successful calls are never a group. A different input is never a retry.
+- **Inferred is not recorded.** `facts.find_retry_groups` is the only place that groups; the trace index, the snapshot, A1/A3 and the run read (`traces/read_views.py`: `recorded_recovered_retry` and `retry_groups` with `basis` and `inferred`) use its result. The overview says "inferred" on the group's row. R7 still reads `retry_of_span_id` only, so a claimed `retry_of` relation between the attempts of an inferred group is dropped.
+- **Known limits of `same_input`:** a LangChain tool call with one argument records the value without the argument's name, so `find(name="X")` and `find(order_id="X")` look like one call; a call without arguments records no input and is never grouped. When a failed attempt's exception also fails the node around it (a LangGraph `RetryPolicy`), that node is a `custom` span: it is not grouped and stays flagged as `error`, though not as an originating error.
+- **Known limit of the recorded bases** (2026-12-28, not changed): they read the status only. A linked retry that ended `OK` and returned an error makes the group `recovered`, and triage shows no row for that span.
+- **Group outcome** of the two recorded bases, by the attempt with the highest `attempt` (tie: latest `started_at`):
   - `recovered`: last attempt is not `ERROR` and at least one earlier attempt is `ERROR`;
   - `exhausted`: more than one attempt and the last is `ERROR`;
   - `single`: one attempt.
@@ -299,6 +309,19 @@ Expected steps are selected by attribute, not by span ID: `attributes["debugger.
 
 Only two of the four agent families are covered **[C9]**. Next two once their traces are checked: LG-08 (retry limit ignored, recursion limit hit) and RP-09 (unsupported claim; needs payloads).
 
+**Automatic traces** (`investigator/eval/`, 2026-12-28; stored runs of `examples/auto_traced_agent`; E11 to E13 are about the basis `same_input`, E14 about an error inside a tool's result):
+
+| ID | Trace | Expected |
+|---|---|---|
+| E11 | a refund times out, the same call then succeeds | no finding above LOW |
+| E12 | a refund is rejected and the run fails | an `observed_failure` above LOW cites the failed `issue_refund` |
+| E13 | the refund of one order fails, another order is refunded | the failed refund is reported above LOW |
+| E14 | the refund tool catches a timeout and returns `{"error": ...}`, the model says the refund is approved; every span is `OK` | a finding above LOW cites the refund span |
+
+**E12 rule changed after the live run of 2026-12-28.** In that run (`docs/eval/eval-2026-12-28-115636-anthropic.md`, `claude-haiku-5-5`, prompt `agent-v8`) E12 scored 1/3 under the old rule, which asked for `observed_failure` HIGH. The prompt does not define when a failure is HIGH: it says only that priority is how soon a person should look, and which claims must not be HIGH. So the old rule tested something that was never specified. The report is unchanged and shows the old rule's result; E12 has not been run live under the new rule.
+
+**Known limit: priority.** The priority of the same failure can differ between runs. In that run E12 kept an `observed_failure` at HIGH once and at MEDIUM twice.
+
 ### 8.3 Scoring
 
 Per scenario, from the grounded findings only:
@@ -340,6 +363,7 @@ All unit tests use `InMemoryTraceStore` and `ScriptedProvider`; none needs Kafka
 14. Fallback grouping by parent + `debugger.step` + `attempt` when no chain exists.
 15. Two retrieval spans without step/attempt → no retry group.
 16. A retry chain that points at a span missing from the trace does not crash and is reported.
+    Basis `same_input`: `tests/investigator/test_inferred_retries.py`, one test per condition of §4.
 
 **Schema (O)**
 17. Valid output parses; an unknown field, a seventh evidence ref, a sixth finding, an over-long explanation each fail.
@@ -393,7 +417,7 @@ All unit tests use `InMemoryTraceStore` and `ScriptedProvider`; none needs Kafka
 2. RAG-04 and RAG-01 are indistinguishable in exported metadata.
 3. Checked in code: `TaskAgent.run` catches tool errors and returns a `failed` result (`agent.py:175`), so its span should be OK and the root `ERROR` via `record_result`. The originating errors are then the tool spans. Not checked for the RAG agent.
 4. The SDK's durable exporter (action 7) will map `debugger.attempt`/`debugger.retry_of`/`exception.type` to `attempt`/`retry_of_span_id`/`error_type`. Until then the fallback retry grouping and the fixture converter cover the gap.
-5. `debugger.retry_of` is set only for `tool` spans (`session.py:117`). Model and retrieval retries are not linked today.
+5. `debugger.retry_of` is set only for `tool` spans (`session.py:117`). Model and retrieval retries are not linked today; since 2026-12-28 they can be inferred (§4, `same_input`).
 6. ClickHouse returns `events` in insertion order, so event indexes are stable across reads. Only the snapshot's order matters for grounding, so a wrong assumption here affects the UI link, not correctness.
 7. Example runs fit in direct mode: LG-01 exports 12 spans (handoff §3.1); the largest controlled run is assumed to be well under 200.
 8. "Provider errors never become findings" refers to the investigator's own LLM provider. An `ERROR` span of the traced agent's API call (`http.response.status_code >= 400`) is trace evidence and can be a finding.
