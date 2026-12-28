@@ -3,7 +3,7 @@ title: Using your own OpenTelemetry provider
 description: Debugger and DurableSpanExporter for apps that already configure OpenTelemetry.
 ---
 
-If your app already configures OpenTelemetry, use the lower-level `Debugger` and `DurableSpanExporter`:
+[`init()`](/docs/sdk/automatic-tracing/) also works next to your own OpenTelemetry setup, on a provider of its own. To send spans through **your** provider, use the lower-level `Debugger` and `DurableSpanExporter`:
 
 ```python title="Python"
 from opentelemetry.sdk.resources import Resource
@@ -25,5 +25,7 @@ with debugger.run("support-run"):
 ```
 
 `Debugger` offers `run`, `agent`, `model`, `tool` and `retrieval` context managers; each yields a handle with `set_input`, `set_output` and `set_attribute`. Use `BatchSpanProcessor`, not `SimpleSpanProcessor`. Full reference: `sdk/python/README.md` in the repository.
+
+`debugger.flush()` flushes your provider. `debugger.shutdown()` does nothing here: the provider is yours to stop.
 
 `CaptureConfig` is described in [Capture and redaction](/docs/sdk/capture-and-redaction/).

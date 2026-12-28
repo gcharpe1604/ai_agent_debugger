@@ -13,15 +13,24 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "ai-agent-debugger-sdk", extras = ["all"], marker = "extra == 'contract'" },
+    { name = "anthropic", marker = "extra == 'contract'", specifier = ">=2,<3" },
+    { name = "langchain-anthropic", marker = "extra == 'contract'", specifier = ">=1,<2" },
     { name = "langchain-core", marker = "extra == 'contract'", specifier = ">=1,<2" },
     { name = "langgraph", marker = "extra == 'contract'", specifier = ">=1,<2" },
-    { name = "openinference-instrumentation-langchain", marker = "extra == 'contract'", specifier = ">=0.1.94,<0.2" },
+    { name = "openai", marker = "extra == 'contract'", specifier = ">=3,<4" },
+    { name = "openinference-instrumentation-anthropic", marker = "extra == 'all'", specifier = ">=3.4.3,<4" },
+    { name = "openinference-instrumentation-anthropic", marker = "extra == 'anthropic'", specifier = ">=3.4.3,<4" },
+    { name = "openinference-instrumentation-langchain", marker = "extra == 'all'", specifier = ">=0.1.94,<0.2" },
+    { name = "openinference-instrumentation-langchain", marker = "extra == 'langchain'", specifier = ">=0.1.94,<0.2" },
+    { name = "openinference-instrumentation-openai", marker = "extra == 'all'", specifier = ">=0.1.81,<0.2" },
+    { name = "openinference-instrumentation-openai", marker = "extra == 'openai'", specifier = ">=0.1.81,<0.2" },
     { name = "opentelemetry-api", specifier = ">=1,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1,<2" },
     { name = "pytest", marker = "extra == 'contract'", specifier = ">=8,<10" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
-provides-extras = ["test", "contract"]
+provides-extras = ["langchain", "openai", "anthropic", "all", "test", "contract"]
 
 [[package]]
 name = "annotated-types"

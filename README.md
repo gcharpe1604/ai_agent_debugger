@@ -30,7 +30,7 @@ Details and next steps: [`docs/handoff.md`](./docs/handoff.md).
 - **Durable stack:** `docker compose up -d` starts Kafka, ClickHouse and PostgreSQL (`compose.yaml`); then run the API, the trace writer and the frontend, register in the UI, and point an agent at `http://127.0.0.1:8008/api/v1/traces` with your API key.
 - **Local profile:** an in-memory, loopback-only backend (`AGENT_DEBUGGER_LOCAL_MODE=1`, `?source=local` in the UI) for quick checks without Docker. Data is lost on restart.
 
-The four agents in `examples/` (tool task, RAG, research planning, LangGraph workflow) run against either. `examples/refund-agent` is legacy and excluded.
+The four agents in `examples/` (tool task, RAG, research planning, LangGraph workflow) run against either. `examples/auto_traced_agent`, traced by `init()` alone, needs the durable stack. `examples/refund-agent` is legacy and excluded.
 
 ## Architecture
 

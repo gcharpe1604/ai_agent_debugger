@@ -93,7 +93,7 @@ export default defineConfig({
         { label: 'Get started', items: ['get-started/quickstart', 'get-started/instrument-an-agent'] },
         {
           label: 'Python SDK',
-          items: ['sdk/trace-session', 'sdk/opentelemetry', 'sdk/capture-and-redaction'],
+          items: ['sdk/automatic-tracing', 'sdk/trace-session', 'sdk/opentelemetry', 'sdk/capture-and-redaction'],
         },
         {
           label: 'Concepts',

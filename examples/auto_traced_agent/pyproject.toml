@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auto-traced-agent"
+version = "0.1.0"
+description = "A LangGraph agent traced by init() alone"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ai-agent-debugger-sdk[langchain]",
+    "langchain-anthropic>=1,<2",
+    "langchain-core>=1,<2",
+    "langgraph>=1,<2",
+    "python-dotenv>=1.2,<2",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "ruff>=0.16,<0.17"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.uv.sources]
+ai-agent-debugger-sdk = { path = "../../sdk/python", editable = true }

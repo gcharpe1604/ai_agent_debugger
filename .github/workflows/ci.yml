@@ -26,8 +26,8 @@ jobs:
       - run: >
           uv run --python ${{ matrix.python }} --project sdk/python --locked --extra test
           python -B -m pytest -q -p no:cacheprovider sdk/python/tests
-      # A real instrumentation library; its packages stay out of the step above.
-      - name: Contract test with the LangChain instrumentor
+      # The real libraries, on loopback; their packages stay out of the step above.
+      - name: Contract tests with LangChain, OpenAI and Anthropic
         if: matrix.python == '3.12'
         run: >
           uv run --python 3.12 --project sdk/python --locked --extra contract
@@ -37,7 +37,7 @@ jobs:
       - name: Example agents' locks match the SDK
         run: |
           failed=0
-          for agent in tool_task_agent rag_agent research_planning_agent langgraph_workflow_agent; do
+          for agent in tool_task_agent rag_agent research_planning_agent langgraph_workflow_agent auto_traced_agent; do
             uv lock --check --directory "examples/$agent" || { echo "::error::examples/$agent/uv.lock is out of date"; failed=1; }
           done
           exit "$failed"
